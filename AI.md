@@ -1,4 +1,4 @@
-# {PROJECT_NAME} Specification
+# {PROJECT_NAME} RUST APPLICATION Specification
 
 **Name**: {project_name}
 
@@ -23,10 +23,10 @@ IDEA.md is the project PLAN. AI.md (this file) is the SOURCE OF TRUTH.
 | File | Role | Update When |
 |------|------|-------------|
 | **AI.md** | SOURCE OF TRUTH - implementation rules (read-only) | No — use SPEC.md for project-specific rule overrides |
-| **SPEC.md** | Project-specific rule overrides — created only when a rule must contradict this specification or global. May be empty. SPEC.md wins over AI.md. | When a project rule must differ from this specification or global |
+| **SPEC.md** | Project-specific rule overrides and the technical contracts of IDEA.md features that this specification does not define (such a feature is built under the full baseline and never loosens it) — created only when a rule must contradict this specification or global, or such a feature needs its contract. May be empty. SPEC.md wins over AI.md. | When a project rule must differ from this specification or global, or an IDEA.md feature needs a technical contract |
 | **IDEA.md** | PROJECT PLAN - must follow AI.md | Features change, project variables change |
 
-**Rule hierarchy:** SPEC.md > AI.md > global CLAUDE.md. If SPEC.md and AI.md conflict, SPEC.md wins — that is its purpose.
+**Rule hierarchy:** SPEC.md > AI.md > any global tool configuration (`~/.claude/`, `~/.codex/`, `~/.agents/` and the like). If SPEC.md and AI.md conflict, SPEC.md wins — that is its purpose.
 **Rule:** If AI.md and IDEA.md conflict, AI.md wins. Fix IDEA.md.
 
 ## IDEA.md Required Layout
@@ -42,19 +42,19 @@ IDEA.md is the project PLAN. AI.md (this file) is the SOURCE OF TRUTH.
 
 (All project variables in `key: value` form. Required keys at minimum: `project_name`,
 `project_org`, `internal_name`, `internal_org`. Add more as the project needs — `app_name`,
-`official_site`, `maintainer_name`, `maintainer_email`, `crate_name`, etc.)
+`official_site` (only when the user supplies it — never invented), `maintainer_name`, `maintainer_email`, `crate_name`, etc.)
 
 Example:
 
     project_name:  notes
     project_org:   casjay
-    # FROZEN — set once at first-time setup, never edit
+    # STABLE — set at first-time setup; change only on an explicit rename or fork reset
     internal_name: notes
-    # FROZEN — set once at first-time setup, never edit
+    # STABLE — set at first-time setup; change only on an explicit rename or fork reset
     internal_org:  casjay
     app_name:      Notes
     crate_name:    notes
-    official_site: https://notes.example.com
+    # official_site is OPTIONAL: add it only when the user gives the real URL; omit the key otherwise
 
 ## Business logic
 
@@ -96,9 +96,9 @@ security assumptions, and any exceptions.)
 1. Read existing `CLAUDE.md` and `.claude/CLAUDE.md` first - never overwrite blindly
 2. Extract valid project-specific content and reorganize it into the required `IDEA.md` layout
 3. Normalize discovered variables into lower_snake_case `key: value` entries
-4. If `internal_name` cannot be proven, initialize it to `project_name` on first migration and treat it as frozen after that. Do the same for `internal_org` ← `project_org`.
+4. If `internal_name` cannot be proven, initialize it to `project_name` on first migration and treat it as stable after that. Do the same for `internal_org` ← `project_org`.
 5. If statements from `CLAUDE.md` or `.claude/CLAUDE.md` conflict with `AI.md`, `AI.md` wins
-6. After migration, keep root `CLAUDE.md` and/or `.claude/CLAUDE.md` only as short efficient loaders and keep the real plan/spec in `IDEA.md`
+6. After migration, keep root `CLAUDE.md` and/or `.claude/CLAUDE.md` only as short efficient loaders and keep the real plan/spec in `IDEA.md`, and mirror the final root `CLAUDE.md` content into `AGENTS.md` as a real file copy (never a symlink)
 7. Never silently discard meaningful project-specific content; migrate it, trim it, or explicitly ask where it belongs
 
 ---
@@ -112,6 +112,26 @@ security assumptions, and any exceptions.)
 - There are no silent exceptions
 - If the spec says X, do X - not "improved X"
 - If something seems wrong, follow it and flag it; do not silently rewrite intent
+
+## ⚠️ CRITICAL: Align the Form, Keep the Function ⚠️
+
+**Bringing a project in line with this spec changes HOW a feature is built, never WHAT it does.**
+
+- When a rule here conflicts with existing behavior, change the form (markup, class, file, route or screen name, where it lives, which library) and keep the function. Example: a section this spec moves off the home page or main screen goes where the spec puts it (an about page, a settings screen); it is not deleted
+- A prohibition or a closed list in this spec ("never", "only", "the complete list") governs how something is done; on its own it is never a reason to remove a feature. Removing one needs an explicit instruction from the user, or `IDEA.md` / `SPEC.md` naming it as a non-goal
+- When the form cannot change without losing the function, stop and record the conflict in `TODO.AI.md` and report it as a spec defect instead of choosing
+- An existing test is never deleted, skipped or weakened to make a change pass; a removed or weakened test is a regression
+- **Search and read before every change:** find the code, the tests and the spec rule the change touches (search the codebase and this file), read them, then change them; never write from memory or assumption; then inventory the WHOLE topic before the first edit: list its terms (the name, synonyms, file names and paths, numbers and limits, and the wording that states it such as "only", "all", "one", "never more than"), grep each across the project (code, tests, docs, config, i18n catalogs, templates, examples, directory trees, checklists, CI and Makefile steps, `.claude/rules/*.md`, `IDEA.md`, `TODO.AI.md`) and this file, read every hit in its section and classify it as change, keep (with the reason) or reference, change every place that states the rule, then grep again so that each remaining hit is a deliberate keep; state the inventory (terms, counts, places kept and why) in the report. Then verify every claim of the text you write against its owner: for each table, file, key, route, section, role, command or ordering the text names or relies on, grep its definition and confirm the property you assert (the store or file it lives in, who owns it, its type, which rows share a transaction, which step runs first, what happens on a crash between two steps), never assume that two things named in one sentence live together, and do not write a claim the definitions do not confirm; list each named entity with the line that confirms it. A change that edits only the place the task names while other places of the same topic remain is not finished
+
+## ⚠️ CRITICAL: Spec-Driven and Test-Driven ⚠️
+
+**Projects built on this spec are spec-driven and test-driven: the spec says how the project works, the tests prove it works that way, and the code is written to pass them.**
+
+- Order of work: read the spec sections, make ALL the related changes together with the tests that assert what the spec says, then run the gate ONCE over the whole change set; never a test, build or lint run after each file or edit. A test asserts the new behavior, so it would fail on the old code
+- A test asserts the behavior the spec defines, never whatever the code currently does; a test copied from the code's current output freezes its bugs in place
+- When code and a test disagree, the spec decides: fix the code to match the spec; change a test only when the spec changed
+- Every ordered sequence, checklist item and MUST/NEVER rule in this spec with observable behavior has a test that fails when it is violated. Example: the spec orders the settings migration before the UI reads settings; a start that reads first fails the test
+- Details: "Spec-Driven Tests" in the testing PART
 
 ## Attribution
 
@@ -139,6 +159,36 @@ security assumptions, and any exceptions.)
   credential-masking rule as everywhere else. `~/.claude/**` (global) stays
   read-only, deployed only via `claudemgr/config`'s `install.sh`; `.claude/memory/`
   here is read/write in this repo directly
+
+## ⚠️ CRITICAL: Specification Outranks Global Configuration ⚠️
+
+**The project's spec files outrank every global, user-level or machine-level instruction.** The global files of an AI tool (`~/.claude/` with its `CLAUDE.md`, memory, settings, agents, skills and hooks, `~/.codex/`, `~/.agents/`, `~/.gemini/`, and any other user-level or machine-level instruction, memory, rule or agent definition a tool loads) are defaults for work that has no project specification. In a project that has `AI.md`, they never override it. `AI.md` is the source of truth; the global files are the fallback.
+
+| Rule | Detail |
+|------|--------|
+| **Order of authority** | The project's `SPEC.md`, then `AI.md`, then any global configuration. `IDEA.md` never overrides any of them |
+| **Conflict** | When a global rule and the specification differ (commit format, comment style, directory naming, build method, tool choice, output style, anything), the specification wins, with no question to the user and no blending of the two |
+| **Silence** | A global rule applies only where the specification says nothing about the subject. Once `AI.md` or `SPEC.md` defines it, the specification's answer is the whole answer |
+| **Never loosens** | A global file never relaxes a requirement of the specification, never permits what the specification forbids and never turns a required step into an optional one. A global "ask first" or "never do X" does not cancel work the specification requires |
+| **Remembered preferences** | A preference carried in a tool's memory, a cache or an earlier session ("last time we did it this way") is a global rule and follows the same order. It is re-checked at the moments listed in "Always Work From the Newest Spec Files" |
+| **Not overridden** | The user's own instructions in the current conversation, and the confirmation a tool asks before a destructive action. Those come from the user, not from a global file |
+| **Loaders** | A project's loader files (`CLAUDE.md`, `AGENTS.md` and any tool-specific equivalent) point to `AI.md` and carry at most the short critical-rules summary of this file's loader template; that summary repeats `AI.md`, never overrides, loosens or adds to it, and where the two differ `AI.md` wins and the loader is refreshed |
+| **Reporting** | A global rule found to contradict the specification is not followed, and the global file is never edited from a project session. When the global rule is wrong for projects in general, say so to the user in one line |
+
+## ⚠️ CRITICAL: Always Work From the Newest Spec Files
+
+**`AI.md`, `IDEA.md` and `SPEC.md` (and `TODO.AI.md`, `TODO.md` and `PLAN.AI.md`) can change while a session is open:** the user edits them, a `git pull` or merge brings new versions, the template is copied over `AI.md`, another tool or session writes them. Whatever was read earlier in the session, or remembered after the context was compacted or cleared, is a cache and may be stale. The assistant never works from that cache without checking it. When the copy in memory and the file on disk disagree, the file on disk wins.
+
+| Step | Rule |
+|------|------|
+| **Fingerprint when reading** | Every time one of these files (or a PART of it) is read, note its fingerprint: its size and modification time (`stat -c '%s %Y' {file}`) and, in a git repository, the last commit that touched it (`git log -1 --format=%h -- {file}`) |
+| **Check before acting** | Compare the fingerprints, and run `git status --porcelain -- AI.md IDEA.md SPEC.md`, at each of these moments: before starting each new user request, before starting to implement a PART or a TODO item, after any `git pull`, checkout, merge or `git stash pop`, after the context is compacted or cleared, and before writing a commit message. This is a status check, not a re-read: it costs one short command |
+| **Re-read only what changed** | A changed, new or missing file counts as changed (a newly created `SPEC.md` or `IDEA.md` can override what was assumed). Read the difference (`git diff` against the version that was read, or the headings that moved) and then only the affected PARTs or sections, never the whole file. A fingerprint that was never recorded counts as changed |
+| **Say what changed** | State in one line which file changed and which part of the work in progress it affects, update the task list or plan to match, then continue. A change that contradicts work already done is fixed before more work is built on it |
+| **The user never has to say a file changed** | The check above runs on its own at the listed moments. An edit to `AI.md`, `IDEA.md` or `SPEC.md` is picked up from the files on disk at the next check; the assistant never waits to be told, and never answers from what a file said earlier in the session |
+| **Agents the assistant launches** | A subagent or fork works from the current files, not from a summary. Its prompt names the files and the PARTs or sections that apply (never rules paraphrased from memory) and says to read them from disk; the agent runs this same fingerprint check when it starts, and its start counts as "before starting each new user request". When the report comes back, the launching instance runs the check again before it uses the report, and an edit made while the agent worked is applied before the work continues |
+| **If it cannot be checked** | When the files cannot be read or the fingerprint command fails, say so and do not guess from memory |
+| **What this never allows** | Re-reading the whole specification after every edit, or editing `AI.md` in a project (it stays a read-only copy of the template): the check above is the only recurring cost |
 
 ## ⚠️ CRITICAL: Keep Documentation in Sync
 
@@ -189,7 +239,7 @@ This project's source code is **exclusively Rust**.
 - No C, C++, Objective-C, Swift, Go, Python, JavaScript, TypeScript, or shell-script source files contribute to the produced binary
 - `Makefile` and `scripts/` are used for build automation — they orchestrate Docker invocations but MUST NOT contain application logic; Rust-side build logic lives in `build.rs` and the optional `xtask/` crate
 - Small `docker/rootfs/usr/local/bin/entrypoint.sh` and `docker/` shell helpers are tolerated because they orchestrate the container, not the application; they MUST NOT contain application logic
-- Third-party crates that internally vendor C code (e.g., compression, crypto, SQLite, GUI) are allowed only when (a) no pure-Rust equivalent is viable, (b) the C code is statically linked into the final binary, (c) it does NOT require a system C lib at runtime (no `*-sys`-style dynamic linkage to system-installed `.so`/`.dylib`/`.dll`), and (d) the dependency is documented in `IDEA.md` and `LICENSE.md`. The Pure-Rust Library Stack in PART 5 pre-grants this exception for `ring` only — small, audited, ubiquitous, and effectively unavoidable for crypto performance — which still requires LICENSE.md attribution but does not need a per-project IDEA.md write-up. Larger vendored-C dependencies like `rusqlite` with `bundled` remain a per-project IDEA.md exception.
+- Third-party crates that internally vendor C code (e.g., compression, crypto, SQLite, GUI) are allowed only when (a) no pure-Rust equivalent is viable, (b) the C code is statically linked into the final binary, (c) it does NOT require a system C lib at runtime (no `*-sys`-style dynamic linkage to system-installed `.so`/`.dylib`/`.dll`), and (d) the dependency is documented in `IDEA.md` and `LICENSE.md`. The Pure-Rust Library Stack in PART 5 pre-grants this exception for the `rustls` crypto provider `aws-lc-rs` only — small, audited, ubiquitous, effectively unavoidable for crypto performance, and the one with ML-KEM (`ring` is deprecated by `rustls`, has no ML-KEM and is not used (`cargo tree -i ring` prints nothing)) — which still requires LICENSE.md attribution but does not need a per-project IDEA.md write-up. Larger vendored-C dependencies like `rusqlite` with `bundled` remain a per-project IDEA.md exception.
 - **Prefer pure-Rust crates whenever a viable one exists.** Pure-Rust crates are what make the single-static-binary rule and cross-platform GUI (Windows / macOS / Linux / BSD) achievable in practice — every `*-sys` crate dragged in becomes a portability and build-system tax. See PART 5 → "Pure-Rust Library Stack" for the recommended crate-by-capability list.
 - Never introduce a build that requires a system C/C++ toolchain on the user's machine — the project Docker image is the only required build environment
 
@@ -211,8 +261,9 @@ The deliverable for each supported target is **one statically linked binary** th
 **Rules:**
 - No `glibc` runtime dependency on Linux release artifacts — musl by default. BSD release artifacts use the platform's native libc and are statically linked where the platform allows.
 - No third-party `.so` / `.dylib` / `.dll` shipped alongside the binary
+- The static check, for every release target: On Linux musl, `readelf -d` shows no `NEEDED` entry and `readelf -l` shows no interpreter (a `static-pie` or statically linked ELF). A Windows executable imports only system DLLs (`KERNEL32`, `ADVAPI32`, `bcrypt`, `ntdll` and the `api-ms-win-*` Universal CRT forwarders), never a mingw runtime DLL or a third-party DLL. macOS and BSD follow the platform lines of the single-static-binary rule. A crate that vendors C is allowed when the release binary of every target passes this check; it was verified in `casjaysdev/rust:latest` for `rustls` with `aws-lc-rs` and `prefer-post-quantum` (`x86_64-unknown-linux-musl` static-pie, `aarch64-unknown-linux-musl` statically linked through `cargo zigbuild`, `x86_64-pc-windows-gnu` with system DLLs only; `aarch64-pc-windows-gnullvm` with system DLLs only).
 - No `LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, or wrapper-script tricks to find runtime libs
-- `cargo build --release` inside the Docker image MUST produce a binary that passes a "no unexpected dynamic deps" check (`ldd`, `otool -L`, `dumpbin /dependents`) appropriate to the target
+- `cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl` inside the Docker image MUST produce a binary that passes a "no unexpected dynamic deps" check (`ldd`, `otool -L`, `dumpbin /dependents`) appropriate to the target
 - X11 and Wayland are runtime-discovered display sockets, not link-time dependencies — see "X11 AND Wayland Are Both Required"
 - Plugin systems, `dlopen` of arbitrary user code, and runtime extension loading from disk are forbidden unless IDEA.md explicitly defines a hardened plugin contract
 
@@ -233,7 +284,7 @@ The single binary contains **everything the app needs to function**. The user is
 |------|-------------|
 | **MIT License** | All project code is MIT licensed unless IDEA.md explicitly states an additional compatible license policy |
 | **3rd party attribution** | All third-party licenses are listed in `LICENSE.md`. Generation, allowlist/denylist, IDEA.md exception path, and the user-visible licenses surface live in PART 11 → "License Compliance" |
-| **GPL / AGPL / LGPL denied by default** | Static linking would relicense the distributed binary away from MIT. Allowed only via a documented IDEA.md exception (PART 11 → "License Compliance") |
+| **Copyleft code dependencies are denied by default** | GPL/AGPL/LGPL obligations depend on the license and integration. Use requires the documented review and exception path in PART 11 → "License Compliance"; this default does not prohibit independent bundled content separately licensed and distributed in compliance with its terms |
 | **Free & open source** | No paid tiers, enterprise gating, or artificial feature segmentation |
 | **No premium features** | GUI, TUI, and CLI surfaces expose the same core product capabilities where applicable |
 | **No activation gates** | No license keys, phone-home unlocks, or paywalled code paths |
@@ -259,9 +310,10 @@ The single binary contains **everything the app needs to function**. The user is
 | **TODO.md** | Task tracking (human-owned) | AI may mark done; never delete/empty |
 | **PLAN.AI.md** | Implementation plan (AI-owned) | Planning new work |
 | **PLAN.md** | Implementation plan (human-owned) | AI may mark done; never rewrite wholesale |
+| **PROMPT.md** | Prompt/instructions (human-owned) | AI reads and follows it; never rewrite or delete |
 | **README.md** | User-facing install/usage docs | Usage changes |
 | **LICENSE.md** | Project + dependency licenses | Dependency set changes |
-| **release.txt** | Canonical release version when present | Release version changes |
+| **release.txt** | Optional local-build version (Makefile only; empty or missing = devel rule) | Local-build version changes |
 | **site.txt** | Optional official site/homepage URL | Official site changes |
 | **deny.toml** | `cargo-deny` license / advisory / bans / sources policy (PART 11 → "License Compliance") | Policy or allow/deny set changes |
 | **about.toml** | `cargo-about` configuration (allowlist of accepted licenses for attribution generation) | Accepted-licenses set changes |
@@ -309,7 +361,8 @@ Getting code correct on the first try is much harder than iterating with feedbac
 | Type / lint / build correctness | The project's containerised check, clippy, and build targets — green across all |
 
 **Iteration rules:**
-- A failed check is data, not failure — adjust and re-run until green
+- Checks run once, after all related changes are made, never after each file or edit
+- A failed check is data, not failure — fix everything it reported, then run it again until green
 - Never report "done" while any verification is still red
 - If a check reveals the change is wrong in a way that can't be patched, revert and re-plan; do not paper over a failing check
 - When verification is genuinely impossible in this environment (no display, no DB, no network): say so explicitly. List what was checked and what could not be, so the user knows where to look
@@ -322,7 +375,39 @@ Getting code correct on the first try is much harder than iterating with feedbac
 |------|----------------|------------------|------------------|
 | Claude Code | `CLAUDE.md` | `.claude/CLAUDE.md` | `CLAUDE.local.md` |
 
-**Loader rule:** loader files stay short. Long-form product content belongs in `IDEA.md`; long-form implementation policy belongs in `AI.md`.
+**AGENTS.md (REQUIRED, root):** Many non-Claude coding agents/tools read `AGENTS.md` at the project root instead of `CLAUDE.md`. Generate/reconcile `AGENTS.md` as an exact copy of root `CLAUDE.md`'s final content — same loader text, kept in sync whenever `CLAUDE.md` changes. Always a real file copy, never a symlink (symlinks are not portable across all platforms/filesystems).
+
+**Loader rule:** loader files stay short. Long-form product content belongs in `IDEA.md`; long-form implementation policy belongs in `AI.md`. A loader and any `ai-rules.md` carry the topic-inventory rule of "Search and read before every change" as one line: before the first edit, grep every term, file name, number and limit of the topic across the project and change every place that states it. A loader is at most 150 lines and 16 KiB (hard ceiling 200 lines; `AGENTS.md` is the same text and Codex reads it under a 32 KiB combined cap) and each rule file at most 200 lines. The same loader content is also mirrored into `AGENTS.md` at the project root as a real file copy — never a symlink.
+
+## Commit workflow (required on every commit)
+
+1. `git status --porcelain` + `git diff --stat` — see exactly what changed.
+2. **Test gate** — the primary session runs `make test` (the Rust tests, run in Docker), through the project's configured gate runner if it has one; it must pass before commit. Never skip it.
+3. **Lint gate** — the primary session runs the Commit-time lint gate command in the Quality Checklist. Fix every finding, including pre-existing findings, and rerun until the lint gate passes. A lint-agent report does not satisfy this gate.
+4. Write `{dir}/.git/COMMIT_MESS` from that output — every changed or untracked file needs a `- path: change` bullet (a `- dir/: …` bullet covers the files beneath it); never from memory.
+5. **Doc-sync line** — for whichever of `IDEA.md` / `README.md` exists at the project root, add `- IDEA.md: updated (<what changed in Business Logic>)` or `- IDEA.md: N/A — no user-facing change` (the same for `README.md`); only Business Logic changes count as "updated".
+6. Re-read `COMMIT_MESS` against the diff; rewrite if anything is missing or wrong.
+7. `gitcommit --dir {dir} all` — the only commit path; never bare `git commit` or `git push` (they bypass signing and the unified commit+push wrapper), never `-m`/`--message`. Call it as plain `gitcommit` with no path prefix and never read its script. `gitcommit --dir {dir} spec` commits only markdown spec files.
+
+**Format:** `{emoji} Title (≤64 chars) {emoji}` + blank line + body + `- path: change` bullets. Emoji map: ✨ feat · 🐛 fix · 📝 docs · 🎨 style · ♻️ refactor · ⚡ perf · ✅ test · 🔧 chore · 🔒 security · 🗑️ remove · 🚀 deploy · 📦 deps. No bare `@` handles (they notify and link a GitHub user); no AI attribution trailers; never invent a role label such as "operator decision" for who made a change — state the fact plainly ("removed at the user's request") or leave the attribution out.
+
+**Scope:** a commit's scope is the resolved unit of work, not "one fix" by default — decide the scope BEFORE fixing, in this order (first match wins): **(1)** user states or implies a single commit → everything for that request in one commit, overriding every rule below (never the gates); **(2)** ad hoc "fix X and anything else you find" → one commit for the whole request; **(3)** multi-file bug fixes → one commit per group of files actually coupled by dependency/root cause, split when files are independent; **(4)** findings-based work (audits, reviews, numbered fix-lists) → one commit per finding by default, batched only when genuinely inseparable; **(5)** feature work → one commit for the entire feature plus directly-related bugs, never split per part. Never commit a half-finished or inconsistent state. Unrelated bugs found mid-feature go to `TODO.AI.md`, except app-breaking bugs, which must be fixed immediately.
+
+**Findings-based work:** before writing `COMMIT_MESS`, re-list every finding by its original number and confirm with a grep or diff that its fix is present in the working tree. A finding without a matching diff hunk is not fixed: do not list it as done, and either resolve it or say plainly that it is deferred.
+
+**Host execution (NEVER):** the project's own binary or app never runs on the host machine, not even for `--help`, `--version` or any other flag, and neither do its build and test toolchains. Everything runs in a container or a VM: builds and tests in the toolchain image, a desktop binary in a container with a virtual display (for example Xvfb) or in an Incus VM, an Android app in the emulator. The only commands run on the host are orchestration (`make`, `docker`, `incus`, `git`). A person installing the finished product on their own machine is the product's own install path, never AI or development work.
+
+**Host files are never written, replaced or deleted (NON-NEGOTIABLE).** No AI action, script, test or build step creates, overwrites, moves or deletes a file under a system path: `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/etc`, `/var`, `/opt` or `/boot` (on current systems `/bin`, `/sbin` and `/lib` are symlinks into `/usr`, so a write to `/bin/x` replaces `/usr/bin/x`). Outside the project directory and the project temp tree (`${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/`) nothing is written unless the task names that path; the product's own install on a person's machine is its install path, never AI or development work. A test that needs a fake command (`uname`, `curl`, `git`, a mock server) writes it ONLY into a directory it created with `mktemp -d` under the project temp tree, puts that directory first on `PATH` for the child process alone, and removes it on exit. Every such script starts with `set -u` and checks the directory before its first write: it is non-empty, it is an existing directory, and its resolved path (`realpath`) lies under the project temp tree, never `/`, `/usr`, `/bin` or `/etc`; a failed check aborts before any write. A system file reported as modified (`rpm -V`, `dpkg -V`) is reported to the user at once and never repaired silently.
+
+**Definition of done:** a unit of work is done only when it is committed and pushed, never when files are merely edited. The main instance (an instance started as an agent included) reviews the full diff, runs all project-defined local test and lint/quality gates for every unit of work before any commit, regardless of task type or files changed (CI filters and `[skip ci]` only affect provider workflows and never waive local gates), makes `TODO.AI.md` true, writes and re-reads `COMMIT_MESS`, runs `gitcommit` after the branch gate passes, and checks that the push succeeded and, if CI ran, that it is green (a filtered or skipped workflow never replaces the local gates). A subagent's report is a hand-back: the main instance runs these steps right after it, without waiting for the user. It stops earlier ONLY for a failed branch gate, a gate or hook it cannot fix (reported with the check, its output and what was tried; a hook block is never bypassed automatically), a decision only the user can make (one specific question), an explicit wait or approval rule, or a destructive action needing confirmation, and it names the reason. It never ends at "edits finished" or with a message telling the user to commit.
+
+**Who commits:** only the main session runs `gitcommit` or writes `COMMIT_MESS`. Agents and subagents never commit or push, never write `COMMIT_MESS`, and never run `make`, tests, lint or any gate — they edit their scoped files and report back; the main session reviews the full diff, runs the gates once and commits.
+
+**Push behavior:** push is immediate and irreversible, and `gitcommit` creates the remote repository when it does not exist yet. To skip pushing, `touch .no_push` (confirm with the user first). If the push fails offline, run `gitcommit --dir {dir} push` later — do not recreate `COMMIT_MESS`.
+
+**Hook blocks and overrides:** a hook that blocks a commit (test/lint gate, doc-sync, `COMMIT_MESS` coverage) is reported to the user and never bypassed automatically. The `TEST_LINT_GATE_OVERRIDE=1` and `DOC_SYNC_GATE_OVERRIDE=1` prefixes exist only for a user who explicitly directs the bypass after confirming the underlying check passed.
+
+**`TODO.AI.md` completion:** a committed TODO file must be true at the moment of the commit. (1) Implement the task; (2) delete its item from `TODO.AI.md` in that same change, before `COMMIT_MESS` is written, so the commit never leaves finished work listed; (3) run `gitcommit`, and if it fails put the item back and fix the cause (an item never disappears while its work is uncommitted or failing); (4) a partly done item is rewritten to the remaining work, never left unchanged; (5) before every commit re-read `TODO.AI.md`, `TODO.md` and `PLAN.AI.md` and confirm nothing this commit completes is still open and nothing is listed done that is not implemented; (6) the commit that deletes the LAST item is titled for the work it completes like any other commit, never `all todo items have been completed` or any other status line; the title is `{emoji} {Verb} {specific subject} {emoji}` (at most 64 characters) that a reader of `git log --oneline` understands without the TODO file, and each body bullet is a specific `- path: change` line, never `Task 1 completed`. The human-owned `TODO.md` is never emptied or truncated by AI — only individual items are marked done in place.
 
 ---
 
@@ -438,7 +523,7 @@ Distribution artifact names follow the schema:
 **Other rules:**
 - Local (in-tree) primary binary name: `{project_name}` (no platform/arch suffix during local development inside the Docker image)
 - If optional helper binaries exist, use `{project_name}-{tool}` for the in-tree name and `{project_name}-{tool}-{platform}-{arch}{.ext}` for distribution
-- Checksums are published as two aggregate files per release — `sha256.txt` and `sha512.txt` — covering every artifact in standard `sha256sum`/`sha512sum` format (`{hash}  {filename}` per line); never per-artifact sidecar files
+- Checksums are published as two aggregate files per release — `sha256.txt` and `sha512.txt` — covering every other published asset in standard `sha256sum`/`sha512sum` format (`{hash}  {filename}` per line); neither manifest includes itself or the other manifest, and both use the same pre-captured asset list after all other assets are staged; never per-artifact sidecar files
 
 **Single-binary rule:** the default user experience is "download one file, run it." The primary binary MUST be self-sufficient (PART 0 → "Self-Contained Assets"). Helper binaries are not a substitute for putting features into the primary binary; if a feature can live behind a CLI subcommand of the primary binary, it MUST.
 
@@ -449,6 +534,31 @@ Distribution artifact names follow the schema:
 - If TUI exists, it is the preferred interactive fallback for capable terminals
 - CLI is the universal fallback and the default for automation/non-interactive use
 - IDEA.md MUST declare which surfaces are actually in scope
+
+## Submit Actions (GUI / TUI)
+
+**Every control that submits (a button, menu item or key binding that saves, sends, signs in or starts work) runs once and shows it is working.**
+
+- From the first activation until the work finishes, the control is disabled and a repeat click, key press or Enter does nothing; the handler also ignores a repeat while the first is in flight, so a double activation never runs the action twice
+- While working, the control shows it: a spinner or progress indicator, or its label switching to the loading text (Saving..., Sending...), with the width unchanged; long work also reports progress in the status area
+- After success the result is shown; after an error the control is enabled again for a retry and the error says what failed
+- In the TUI the same rule applies to the focused action: it shows a busy marker and ignores repeat key presses until the work finishes
+
+## UI/UX When a Detail Is Not Defined
+
+**This specification defines the application's UI rules; no project spells out every screen. When a UI detail is not defined, do not ask and do not invent a new style: find the closest thing this specification already defines, follow it as the example, and stay consistent with the application's own existing screens.** Asking covers behavior and data (what a feature does, what it shows, who may use it); how a screen looks and behaves is decided from this table.
+
+| When you need… | Model it on |
+|---|---|
+| Which surface (GUI, TUI or CLI) | "GUI/TUI/CLI Capability Rule" |
+| A button or action that does work | "Submit Actions (GUI / TUI)" |
+| Text output, numbers, dates, sizes | "Output Rules", "Human-Readable Values (User-Facing Output)", "NO_COLOR Support" |
+| Colors and theming | "Theme System (GUI / TUI / CLI)", "Color Palette (TUI/CLI)" |
+| A visual element or widget | "Reuse Before Creating" |
+
+**When nothing similar exists,** decide in this order: (1) the project's own existing screens and components, (2) the closest pattern in the table above, (3) the platform's interface guidelines (the GNOME Human Interface Guidelines on Linux, Apple's Human Interface Guidelines on macOS, Microsoft's Windows app design guidance on Windows) and, for the TUI, the conventions of well-made terminal tools, (4) the user's main task first and most prominent, content before chrome, no decorative block, (5) every state handled (loading, empty, error, success). Accessibility (keyboard operation, readable contrast, the CLI as the screen-reader path), NO_COLOR and the theme tokens are never traded away.
+
+**Ask only product questions** (what a feature does, which data it shows, who may use it). Never ask about spacing, placement, wording style or which component to use: decide, and turn a new pattern that will repeat into a reusable component.
 
 ---
 
@@ -574,6 +684,39 @@ pub fn detect_ui_mode(env: &Env, caps: &Capabilities) -> UiMode {
 | TUI | structured terminal app | interactive terminal workflows | `TERM=dumb`, plain-output contexts |
 | CLI | plain commands/text/json | automation, scripts, CI, pipes | none |
 
+## Shell Completions (Built-in)
+
+**Every binary with a CLI surface MUST support shell completions, built into the binary with no separate files.** A project whose IDEA.md declares no CLI surface (GUI only) is exempt. The flag is handled before runtime mode selection: it never opens a window or a terminal UI, prints to stdout and exits `0`.
+
+| Flag | Description |
+|------|-------------|
+| `--shell completions [SHELL]` | Print the completion script to stdout |
+| `--shell init [SHELL]` | Print the eval-ready command for the shell's rc file |
+
+`[SHELL]` is optional: both commands auto-detect it from the `$SHELL` path (`/bin/bash` gives `bash`).
+
+| Shell | Completion | Init |
+|-------|------------|------|
+| `bash`, `zsh` | Full | `source <(...)` |
+| `fish` | Full | `... \| source` |
+| `powershell`, `pwsh` | Full | `Invoke-Expression` |
+| `sh`, `dash`, `ksh` | None (usage error, exit 2) | Safe no-op: prints one comment line, so `eval` does nothing |
+
+**Completion behavior (every generated script MUST):**
+- **Any position, any order.** Completion works at any cursor position and for command and flags in any order: `{project_name} {command} {flag} <tab>` and `{project_name} {flag} <tab> {command}` complete alike. The script reads the whole line typed so far, never only the previous word.
+- **Flag values.** After a flag that takes a value, `<tab>` offers that flag's values: `--shell` offers `completions` and `init`, `--ui` offers `gui`, `tui` and `cli`, `--format` offers `table`, `json` and `plain`, `--color` offers `auto` and the on/off forms. A flag whose value is a path offers files or directories.
+- **Scoped to the command.** Once a command or subcommand is on the line, `<tab>` offers its own flags and values; the global flags stay available at every position.
+- **No repeats.** A flag already on the line is not offered again, unless the flag is repeatable.
+- **Dynamic values come from the binary.** Values that depend on state are asked of the binary at completion time and are never hardcoded in the script.
+- **One definition.** The commands, flags and values the scripts offer are generated from the same definitions as `--help`, so help and completion cannot drift.
+- **Same behavior in every supported shell** (`bash`, `zsh`, `fish`, `powershell`, `pwsh`). A test per supported shell drives both orders above and fails when a command, flag or value is missing from the offer.
+
+```bash
+# Install for the current shell (auto-detect), or name the shell
+eval "$({project_name} --shell init)"
+{project_name} --shell completions bash > ~/.local/share/bash-completion/completions/{project_name}
+```
+
 ---
 
 # PART 4: PRIVILEGE ESCALATION & SYSTEM INTEGRATION
@@ -609,7 +752,7 @@ Default to **user scope**:
 
 Prefer platform-standard user directories:
 
-**On-disk paths use the frozen pair `{internal_org}` and `{internal_name}` only — never the mutable `{project_org}` / `{project_name}`. This is the rule that protects user data across project/org renames.**
+**On-disk paths use the stable pair `{internal_org}` and `{internal_name}` only — never the mutable `{project_org}` / `{project_name}`. This is the rule that protects user data across project/org renames.**
 
 | Purpose | Linux / BSD | macOS | Windows |
 |---------|-------------|-------|---------|
@@ -641,20 +784,20 @@ Prefer platform-standard user directories:
 
 This is the recommended starting point for satisfying common application needs with crates that do **not** drag in `*-sys` C dependencies. Pure-Rust crates are what make a single static binary that works on Windows, macOS, Linux, and BSD achievable; every C-linked crate becomes a portability tax across that target matrix.
 
-**Rule:** when a capability below is needed, prefer the pure-Rust option. Only deviate when (a) the pure-Rust option is not viable for the project's actual requirements, AND (b) the deviation is documented per the Rust-Only Application rule (PART 0 → "Rust-Only Application"). Note: PART 0 pre-grants the vendored-C exception for `ring` only — it requires LICENSE.md attribution but no per-project IDEA.md write-up. All other deviations (e.g., `rusqlite + bundled`, `zstd` / `zstd-safe`) require both an IDEA.md exception and LICENSE.md attribution.
+**Rule:** when a capability below is needed, prefer the pure-Rust option. Only deviate when (a) the pure-Rust option is not viable for the project's actual requirements, AND (b) the deviation is documented per the Rust-Only Application rule (PART 0 → "Rust-Only Application"). Note: PART 0 pre-grants the vendored-C exception for `aws-lc-rs` only — it requires LICENSE.md attribution but no per-project IDEA.md write-up. All other deviations (e.g., `rusqlite + bundled`, `zstd` / `zstd-safe`) require both an IDEA.md exception and LICENSE.md attribution.
 
 | Capability | Preferred (pure Rust) | Avoid (drags in C) |
 |------------|-----------------------|--------------------|
 | TLS | `rustls` | `openssl`, `native-tls` (when it picks OpenSSL) |
-| HTTP client | `reqwest` with `rustls-tls` (no `default-features`), `ureq` with `rustls` | anything pulling `openssl-sys` |
-| Crypto | `RustCrypto/*` (`sha2`, `aes-gcm`, `ed25519-dalek`, …); `ring` is acceptable (asm + small C, statically linked, widely audited) | system OpenSSL via `openssl-sys` |
+| HTTP client | `reqwest` 0.12 with `rustls-tls-webpki-roots-no-provider` (no `default-features`; the app installs the `aws-lc-rs` provider once at start; the Mozilla roots are embedded and no system trust store is read; reqwest 0.13 is not used because its platform verifier links Apple frameworks, and the macOS targets are cross-built without an Apple SDK), `ureq` 3 or newer with `rustls` (`ureq` 2 pulls `ring` back in) | anything pulling `openssl-sys` |
+| Crypto | `RustCrypto/*` (`sha2`, `aes-gcm`, `ed25519-dalek`, …); `aws-lc-rs` is acceptable (asm + C, statically linked, widely audited); `ring` is deprecated by `rustls` and is not used | system OpenSSL via `openssl-sys` |
 | Compression | `flate2` with `rust_backend` feature, `miniz_oxide`, `zune-inflate`; for zstd decode, `ruzstd` (pure Rust). For zstd encode there is no pure-Rust option today — `zstd` / `zstd-safe` (vendors C) requires an IDEA.md exception per PART 0 → "Rust-Only Application", same as `rusqlite + bundled` | `flate2` default backend with `libz-sys`, system zlib |
 | Serialization | `serde` + `serde_json` / `toml` / `ron` / `postcard` / `bincode` | — |
 | Async runtime | `tokio` (pure Rust), `smol`, `async-std` | — |
 | CLI parsing | `clap` (no system deps), `argh`, `lexopt` | — |
 | Logging / tracing | `tracing` + `tracing-subscriber`, `log` + `env_logger` | — |
 | Error handling | `thiserror`, `anyhow`, `eyre` | — |
-| Date / time | `time`, `jiff`, `chrono` | — |
+| Date / time | `jiff`, `time` | `chrono` (unmaintained, RUSTSEC-2026-0543: `cargo audit` fails) |
 | Locale / i18n | `icu4x` (pure-Rust ICU rewrite) | system ICU via `icu-sys` |
 | Filesystem watching | `notify` (pure-Rust backends), `walkdir` | — |
 | Config files | `figment`, `config`, `confy` | — |
@@ -690,9 +833,9 @@ This list is not exhaustive; treat it as the starting point. When introducing a 
 | `cargo fmt --all` | Format code |
 | `cargo fmt --all --check` | Formatting verification |
 | `cargo clippy -- -D warnings` | Lint enforcement |
-| `cargo test --lib --no-fail-fast` | Test suite |
+| `cargo test --no-fail-fast` | Test suite |
 | `cargo build` | Debug build |
-| `cargo build --release` | Release build |
+| `cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl` | Release build |
 | `cargo doc --workspace --no-deps` | Documentation build |
 | `cargo run -- [args]` | Execution (in container; with X11/Wayland forwarding if GUI) |
 | `cargo install --path .` | In-container install for packaging/CLI testing |
@@ -709,11 +852,11 @@ $(CARGO_DOCKER) cargo clippy --workspace --all-targets --all-features -- -D warn
 # Tests
 $(CARGO_DOCKER) cargo test --workspace --all-features
 
-# Release build (artifacts land in binaries/ via the mounted workspace)
+# Release build (local output stays under the project temp root)
 $(CARGO_DOCKER) \
-  sh -c "cargo build --release --target x86_64-unknown-linux-musl && \
+  sh -c "mkdir -p \"$PROJECT_TMP_DIR/rust/release\" && cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl && \
     cp target/x86_64-unknown-linux-musl/release/{project_name} \
-      binaries/{project_name}-linux-amd64"
+      \"$PROJECT_TMP_DIR/rust/release/{project_name}-linux-amd64\""
 
 # Run with display forwarding via the `gui` compose service, which mounts
 # the X11 / Wayland sockets and exports DISPLAY / WAYLAND_DISPLAY (see
@@ -723,12 +866,46 @@ docker compose run --rm gui cargo run -- --ui gui
 
 Bare `cargo …` invocations on the host are forbidden by PART 0 → "No Host Toolchain or Binary Execution."
 
+**Test host and static linking.** The image's host is `x86_64-unknown-linux-musl`, and a static-linked host cannot build proc-macro crates (Cargo stops with "cannot produce proc-macro for `...` as the target `x86_64-unknown-linux-musl` does not support these crate types"). `+crt-static` therefore lives only in `.cargo/release-paths.toml`, read only by the release build that names `--target`; `cargo test`, `cargo clippy` and `cargo llvm-cov` never pass that file and set no static flag in `RUSTFLAGS`, `[build] rustflags` or an unconditional `[target.*]` entry. Verified in the image: a crate using `askama` tests green with no flag, and fails with the error above under `RUSTFLAGS="-C target-feature=+crt-static"`. Procedural macros, `build.rs` scripts and their build-dependencies are HOST tools, not part of the runtime target: they build on that dynamic host, so a rule such as "every crate compiles with `--target x86_64-unknown-linux-musl`" covers only the code that ships in the binary.
+
 ## Build Rules
 
-- **Pure Rust by default** — every dependency is pure Rust unless a specific exception is documented in `IDEA.md` and the C code is statically linked into the final binary (PART 0 → "Rust-Only Application")
-- Release builds use `cargo build --release` against a static target (e.g., `--target x86_64-unknown-linux-musl`) inside the Docker image
+### Local caches and outputs
+
+Use the stable project root `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/`; do not add a random suffix to the root. The Makefile sets `PROJECT_TMP_DIR` to this path, reuses `$PROJECT_TMP_DIR/rust/cargo` and `$PROJECT_TMP_DIR/rust/target` for Cargo state, and writes local binaries and release outputs to `$PROJECT_TMP_DIR/rust/bin/` and `$PROJECT_TMP_DIR/rust/release/`. Put disposable test data and coverage under `$PROJECT_TMP_DIR/runs/{run-id}/`, then remove that run directory when the command ends. At least weekly, prune only run directories older than 7 days after confirming no process or container uses them; at least monthly, inspect cache/output sizes. `cargo clean` removes this project's target artifacts; Cargo manages its registry cache automatically on supported versions. Never create per-run cache copies or generated output in the checkout. CI may use its ephemeral workspace for uploaded release artifacts.
+
+**Size cap:** the Cargo target directory only grows, so `make build`, `make release` and `make test` empty it, inside the run, once it reaches `CARGO_TARGET_MAX_MB` (40 GB); the downloaded crates and toolchains stay, and `sccache` keeps its own limit. A script or ad-hoc run uses the same `CARGO_TARGET` directory, never a `target/` in the checkout or a second cache, which nothing trims.
+
+- **Pure Rust by default** — every dependency is pure Rust unless a specific exception is documented in `IDEA.md` (`aws-lc-rs` is pre-granted) and the C code is statically linked into the final binary (PART 0 → "Rust-Only Application")
+- Release builds use `cargo --config .cargo/release-paths.toml build --release` against a static target (e.g., `--target x86_64-unknown-linux-musl`) inside the Docker image
+- Every release, Dockerfile, and CI artifact build MUST pass the release-only path-remapping config before `build` or `zigbuild`; it remaps absolute and relative source paths while Cargo merges matching target-specific rustflags. Debug and test builds omit this config. Do not use the `RUSTFLAGS` environment variable for release remapping because it overrides configured target flags.
+
+Required `.cargo/release-paths.toml` (release builds only; the path remapping for every target and the static-link flags of the four statically linked targets):
+
+```toml
+[target.'cfg(all())']
+rustflags = [
+  "--remap-path-prefix=/app=/workspace/project",
+  "--remap-path-prefix=/work=/workspace/project",
+  "--remap-path-prefix=src/=/workspace/project/src",
+  "--remap-path-prefix=./=/workspace/project/",
+]
+
+# Static linking: only the statically linked targets, only in release commands
+[target.x86_64-unknown-linux-musl]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-unknown-linux-musl]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-gnullvm]
+rustflags = ["-C", "target-feature=+crt-static"]
+```
 - The final artifact MUST be a single statically linked binary per target (PART 0 → "Single Static Binary")
-- Use `RUSTFLAGS="-C target-feature=+crt-static"` for Windows GNU targets (`x86_64-pc-windows-gnu`, `aarch64-pc-windows-gnullvm`) — the image has no MSVC toolchain, so `*-pc-windows-msvc` is not an option; use musl targets for Linux; for BSDs, use the platform's native target triple and statically link where the platform allows
+- Keep the static-link rustflags in `.cargo/release-paths.toml`, which only release commands load, and name `--target` on every one of them; never put `+crt-static` in `.cargo/config.toml`, `[build] rustflags` or `RUSTFLAGS`, because a command without `--target` (`cargo test`, `cargo clippy`, a coverage run) would apply it to proc-macros and build scripts on the musl image host, which cannot build them statically. Do not set `RUSTFLAGS` because it overrides configured rustflags. The image has no MSVC toolchain, so `*-pc-windows-msvc` is not an option; use musl targets for Linux; for BSDs, use the platform's native target triple and statically link where the platform allows
 - All runtime assets are embedded at compile time; the repo's `assets/` directory is build-time input only (PART 0 → "Self-Contained Assets")
 - A static-binary self-check runs as part of CI (`ldd` on Linux musl artifacts must show "not a dynamic executable" or only kernel-vDSO; `otool -L` on macOS must show only Apple-provided frameworks; `dumpbin /dependents` on Windows GNU/static-CRT builds must show no MinGW runtime DLLs)
 - If a workspace is used, keep one top-level `Cargo.toml` as the build entry point
@@ -743,37 +920,32 @@ strip         = true
 panic         = "abort"
 ```
 
-- Required `.cargo/config.toml` snippets for static linking (Bootstrap Checklist enforces presence):
+**Release command pattern:** load `.cargo/release-paths.toml` with Cargo `--config` before `build` or `zigbuild`, and name the target with `--target`. That one release-only file holds both the path remapping and the static-link flags, so a command that does not load it (`cargo test`, `cargo clippy`, `cargo llvm-cov`, a debug build) gets neither. `+crt-static` is NEVER set in `.cargo/config.toml`, `[build] rustflags` or `RUSTFLAGS`: on the musl toolchain host a `[target.x86_64-unknown-linux-musl]` entry there would also reach every command that runs without `--target` ("Test host and static linking"), and a release command always names `--target` for the same reason. Cargo joins the remapping with the target's static flag. Do not use the `RUSTFLAGS` environment variable for remapping because it overrides configured target flags.
 
-```toml
-[target.x86_64-unknown-linux-musl]
-rustflags = ["-C", "target-feature=+crt-static"]
-
-[target.aarch64-unknown-linux-musl]
-rustflags = ["-C", "target-feature=+crt-static"]
-
-[target.x86_64-pc-windows-gnu]
-rustflags = ["-C", "target-feature=+crt-static"]
-
-[target.aarch64-pc-windows-gnullvm]
-rustflags = ["-C", "target-feature=+crt-static"]
+```bash
+cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl
 ```
+
+Use the same `--config` argument with `zigbuild` for cross-target release builds. Debug and test builds omit it.
 
 ## Build Metadata
 
-Build metadata (version, commit ID, build epoch, official site) is embedded at compile time by `build.rs`, which maps the `COMMIT_ID` and `BUILD_EPOCH` build-environment variables (plus `release.txt` / `site.txt`) to the `APP_*` constants `option_env!()` reads. The build date is never embedded — `build_date()` derives it from the embedded epoch at runtime (see PART 6 → "Build Metadata" for the full `build.rs` pattern and runtime constants).
+Build metadata (version, commit ID, build epoch, official site) is embedded at compile time by `build.rs`, which maps the `VERSION`, `COMMIT_ID` and `BUILD_EPOCH` build-environment variables (plus `site.txt`) to the `APP_*` constants `option_env!()` reads. The build date is never embedded — `build_date()` derives it from the embedded epoch at runtime (see PART 6 → "Build Metadata" for the full `build.rs` pattern and runtime constants).
 
 **Full release build command (logical form — run inside the Docker container, not on the host):**
 ```bash
 # BUILD_EPOCH is the single captured time source - captured once per build
 BUILD_EPOCH="$(date -u +%s)"
 
+# VERSION comes from the version rule (CI release = pushed tag with a leading v or V stripped; local = Makefile)
+VERSION="${VERSION}" \
 COMMIT_ID="$(git rev-parse --short=7 HEAD)" \
 BUILD_EPOCH="${BUILD_EPOCH}" \
-cargo build --release --target x86_64-unknown-linux-musl
+CARGO_TARGET_DIR="$PROJECT_TMP_DIR/rust/target" cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl
 
-cp target/x86_64-unknown-linux-musl/release/{project_name} \
-  binaries/{project_name}-linux-amd64
+mkdir -p "$PROJECT_TMP_DIR/rust/release"
+cp "$PROJECT_TMP_DIR/rust/target/x86_64-unknown-linux-musl/release/{project_name}" \
+  "$PROJECT_TMP_DIR/rust/release/{project_name}-linux-amd64"
 ```
 
 ## Project Layout
@@ -786,7 +958,7 @@ deny.toml               # cargo-deny license/advisory/bans/sources policy
 about.toml              # cargo-about config (accepted-licenses allowlist)
 about.hbs               # cargo-about Handlebars template for the generated attribution section
 .cargo/
-└── config.toml         # static-linking rustflags per target
+└── release-paths.toml   # release-only source path remapping and static-linking rustflags per target
 src/
 ├── main.rs
 ├── app/
@@ -805,7 +977,7 @@ deps/                   # OPTIONAL: committed, project-specific support files
                          # Dockerfiles for building a dependency) — never a
                          # cache or temp/output dir
 docker/                 # REQUIRED: Dockerfile, docker-compose.yml, rootfs/usr/local/bin/entrypoint.sh, README.md
-Makefile                # build targets: build, release, docker, test, dev, clean
+Makefile                # build targets: build, release, docker, test, clean, help
 packaging/              # installer/manifests/bundle metadata
 scripts/                # optional helper scripts that wrap Docker invocations (host-side wrappers); MUST NOT contain application logic
 xtask/                  # Rust-based build/release automation crate (executed inside Docker)
@@ -827,13 +999,15 @@ The `assets/` directory in the repo holds source files (fonts, icons, default th
 | Cargo package name (`[package].name`) | lowercase, hyphenated | `notes-app` |
 | Rust crate identifier (used in `use`, `extern crate`) | lowercase, underscored — Cargo auto-converts hyphens | `notes_app` |
 
+**Operator-side install (the fourth exception).** `--service --install` (PART 4) and the packages and installers (PART 5) place the binary at the service path (`/usr/local/bin/{project_name}`) on the machine that will run it. That is the operator's action on their own system: AI sessions and development workflows never run it on the development machine, and the rules above stay in force there.
+
 ## Release Artifacts
 
 - Primary binary follows the naming schema `{project_name}-{platform}-{arch}{.ext}` defined in PART 2 → "Binary Model" — single statically linked file, `-musl`/vendor/ABI tokens stripped
 - Each release MUST publish artifacts for at minimum: `{project_name}-linux-amd64`, `{project_name}-linux-arm64`, `{project_name}-windows-amd64.exe`, `{project_name}-windows-arm64.exe`, `{project_name}-darwin-amd64`, `{project_name}-darwin-arm64` (subset acceptable only when IDEA.md narrows platform scope)
 - A static-linkage verification step is part of release: `ldd` / `otool -L` / `dumpbin /dependents` output is captured and checked against an allowlist (kernel vDSO, Apple system frameworks, Windows kernel32/user32 etc.) — anything outside the allowlist fails the release
 - No companion files (no `.so`, `.dylib`, `.dll`, no asset bundles, no font directories) ship next to the binary
-- Include two aggregate checksum files covering every published artifact — `sha256.txt` (SHA-256) and `sha512.txt` (SHA-512), standard `{hash}  {filename}` format — uploaded as release assets; never per-artifact sidecar files
+- Include two aggregate checksum files covering every other published asset — `sha256.txt` (SHA-256) and `sha512.txt` (SHA-512), standard `{hash}  {filename}` format — uploaded as release assets; neither manifest is included in either list, and both use the same pre-captured asset list; never per-artifact sidecar files
 - Include release notes that describe actual changes
 - Include an SBOM (always — generated via `cargo-cyclonedx`; see PART 10 → "Suggested CI Steps" for the invocation, PART 11 → "Required Tooling" for the tool pin). Include provenance/attestation via `actions/attest-build-provenance` when the release platform supports it; always set `provenance: false` on `docker/build-push-action` steps
 - If GUI packaging exists (MSI, DMG, AppImage, deb, rpm, etc.), the package wraps the same single static binary plus desktop integration metadata; package metadata lives in `packaging/`
@@ -901,22 +1075,25 @@ CI workflows reference this image directly: `container: image: casjaysdev/rust:l
 All image metadata is applied as **OCI annotations at build time** — never as `LABEL` blocks in any Dockerfile. Labels attach to per-platform image layers; multiarch manifest indexes do not inherit labels, so they appear missing on multiarch pulls. Annotations attach to the manifest index and are visible across all platforms.
 
 - No `LABEL` blocks in `docker/Dockerfile` or `docker/Dockerfile.dev`
-- GitHub Actions: use `docker/metadata-action@030e881283bb7a6894de51c315a6bfe6a94e05cf  # v6.0.0` with an `annotations:` input listing the required OCI keys
-- `docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f  # v7.1.0` MUST set `annotations: ${{ steps.meta.outputs.annotations }}`, `labels: ""` to suppress label output, AND `provenance: false` to prevent a spurious `unknown/unknown` platform entry in the manifest list (use `actions/attest-build-provenance` for release binary attestation instead)
+- GitHub Actions: use `docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0` with an `annotations:` input listing the required OCI keys
+- `docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0` MUST set `annotations: ${{ steps.meta.outputs.annotations }}`, `labels: ""` to suppress label output, AND `provenance: false` to prevent a spurious `unknown/unknown` platform entry in the manifest list (use `actions/attest-build-provenance` for release binary attestation instead)
 
 See `dockerfile_conventions.md` → "OCI Annotations" for the full required annotation set (`org.opencontainers.image.{title,description,url,source,documentation,vendor,authors,vcs-type,version,revision,created,licenses,...}`).
 
 ### Build-Time Metadata Args
 
-`docker/Dockerfile` declares `ARG BUILD_EPOCH` in the builder stage and exports it as an environment variable for the `cargo build` step, so `build.rs` embeds it (PART 6 → "Build Metadata"). `ARG BUILD_DATE` is declared only where it feeds the `org.opencontainers.image.created` value — it is never passed to the cargo build. The caller captures `BUILD_EPOCH` once, derives `BUILD_DATE` from it, and passes both:
+`docker/Dockerfile` declares `ARG VERSION` (default `devel`) and `ARG BUILD_EPOCH` in the builder stage and exports them as environment variables for the `cargo build` step, so `build.rs` embeds them (PART 6 → "Build Metadata"). `ARG BUILD_DATE` is declared only where it feeds the `org.opencontainers.image.created` value — it is never passed to the cargo build. The caller captures `BUILD_EPOCH` once, derives `BUILD_DATE` from it, and passes both, together with `PROJECT_ORG` and `PROJECT_NAME` (declared as `ARG` by the Dockerfile, "Portability Rule", and passed by every build: this command, `make docker` and the publishing workflows):
 
 ```bash
 # Captured ONCE; BUILD_DATE is derived from it, never independently captured
 BUILD_EPOCH="$(date -u +%s)"
 BUILD_DATE="$(date -u -d "@${BUILD_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)"
 docker build -f docker/Dockerfile \
+  --build-arg VERSION="$VERSION" \
   --build-arg BUILD_EPOCH="$BUILD_EPOCH" \
   --build-arg BUILD_DATE="$BUILD_DATE" \
+  --build-arg PROJECT_ORG="$PROJECT_ORG" \
+  --build-arg PROJECT_NAME="$PROJECT_NAME" \
   ...
 ```
 
@@ -938,17 +1115,31 @@ PROJECT_NAME="{project_name}"
 PROJECT_IMAGE="casjaysdev/rust:latest"
 
 docker run --rm \
-  --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
+  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
   ...
 ```
 
 `PROJECT_NAME` and `PROJECT_IMAGE` are shell variables set once (e.g., in the Makefile or the calling script) before any of the `docker run` examples below — `PROJECT_NAME` resolves to the project's `{project_name}` and `PROJECT_IMAGE` to the toolchain image selected under PART 5 (normally `casjaysdev/rust:latest`).
 
-- `--rm` — self-remove on exit (no orphaned containers)
-- `-it` — interactive-capable for log streaming and signal handling
-- `--name "${PROJECT_NAME}-XXXX"` — traceable name; `XXXX` is the 8-char lowercase-alphanumeric random suffix produced by `tr -dc 'a-z0-9' </dev/urandom | head -c8` (Makefile form: `$$(tr -dc 'a-z0-9' </dev/urandom | head -c8)`)
+- `--rm` — self-remove on exit (no orphaned containers, and the container's anonymous volumes go with it)
+- `--no-healthcheck` — on toolchain and one-shot runs, so the image's service `HEALTHCHECK` never polls them
+- `-it` — ONLY for an interactive run with a real TTY (log streaming, signal handling); batch, script and CI runs never use it, because `docker run -it` fails without a TTY
+- `--name "${PROJECT_NAME}-XXXX"` — traceable name; `XXXX` is EXACTLY 8 lowercase hex characters produced by `head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8` (Makefile form: `$$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)`)
 
-There is no opt-out. Unnamed or persistent build/test containers are a spec violation.
+
+There is no opt-out. Unnamed or persistent build/test containers, and containers without memory and CPU caps, are a spec violation.
+
+**Container discipline (keep usage low):**
+
+- Steps that belong together run in ONE container (`sh -c "a && b && c"`), never a container per step (format, then lint, then one package's tests)
+- The bounded routine test gate (`make test`) runs ONCE per finished change set and excludes load, stress and soak tests; `INCUS_TESTS=1` is read only by `tests/incus.sh` (it selects that script's Incus checks and never enables a soak); `make test` does not read it. A failure is fixed, then the full gate runs again
+- At most ONE run for this project at a time: one toolchain or test container plus the sidecars it declares, started after it and removed before it ends; a second toolchain container, or one kept alive with `sleep infinity` to be entered later, is a violation; coordinate only within this repository. Independent repositories may run concurrently and must not wait on a host-wide make/container lock. Sub-agents and forks never start containers
+- Every routine container run is bounded: the Makefile prefix wraps `docker run` in `timeout -k 30 $(DOCKER_TIMEOUT)`. Long performance, stress and soak checks are explicit, manually started runs with their own documented resource and time limits; they are excluded from `make test` and its container
+- Any script that starts a container, sidecar, network or volume removes it in a `trap cleanup EXIT INT TERM` handler registered before the first one starts, so a failed or interrupted run leaves nothing behind
+- A leftover container is found with `docker ps -a --filter "name=^${PROJECT_NAME}-"` and removed by its exact name with `docker rm -v` (the `-v` removes its anonymous volumes; a plain `docker rm` leaks them, and an image with a `VOLUME` line, such as the toolchain images, creates one per `docker run`), never by pattern and never with `prune`
+- A test network is created as `${PROJECT_NAME}-XXXX` (8 lowercase hex characters, never a fixed name such as `${PROJECT_NAME}-test-net`) and removed by exact name in the trap, after its containers
+- An image this project built (the last part of its repository name is the project name or starts with it and `-`, under any registry) is removed by exact `repository:tag` with `docker rmi` once the task no longer needs it, unless the user asked to keep it; a pulled base or service image is never removed
+- Before reporting a task done, that listing is empty, and so are `docker network ls --filter "name=^${PROJECT_NAME}-"` and `docker volume ls --filter "name=^${PROJECT_NAME}-"`
 
 ### Portability Rule
 
@@ -983,18 +1174,18 @@ Canonical job pattern for `ci.yml` / `release.yml`:
 ```yaml
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     container:
       image: casjaysdev/rust:latest
       options: "--user 0:0"
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Capture build epoch
         run: |
           # Captured ONCE per job - every other time value derives from this
           BUILD_EPOCH=$(date -u +%s)
           echo "BUILD_EPOCH=$BUILD_EPOCH" >> $GITHUB_ENV
-      - run: cargo build --release
+      - run: cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl
         env:
           BUILD_EPOCH: ${{ env.BUILD_EPOCH }}
 ```
@@ -1010,7 +1201,7 @@ GUI and display-aware test runs use the `gui` compose service (or equivalent `do
 xhost +SI:localuser:$(id -un)
 
 docker run --rm \
-  --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
+  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
   -e DISPLAY="$DISPLAY" \
   -e XAUTHORITY=/tmp/.docker.xauth \
   -v /tmp/.X11-unix:/tmp/.X11-unix:rw \
@@ -1027,7 +1218,7 @@ xhost -SI:localuser:$(id -un)
 
 ```bash
 docker run --rm \
-  --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
+  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
   -e WAYLAND_DISPLAY="$WAYLAND_DISPLAY" \
   -e XDG_RUNTIME_DIR=/tmp/xdg \
   -v "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY":"/tmp/xdg/$WAYLAND_DISPLAY" \
@@ -1056,27 +1247,29 @@ docker run --rm \
 
 # PART 6: VERSION, SITE, AND BUILD METADATA
 
-## `release.txt` (Canonical Version When Present)
+## `release.txt` (Local-Build Version, Optional)
 
-- `release.txt` is a single-line canonical version source when present
-- It overrides derived/tag-based defaults and should stay in sync with package metadata
+- `release.txt` is a single-line version for local Makefile builds when present and non-empty
+- It overrides the devel rule for local builds and should stay in sync with package metadata
 - Use semantic versions unless the project intentionally uses another documented scheme
-- If `release.txt` exists, CI/CD and release scripts must use it rather than inventing a version
+- Only the Makefile reads it, for local builds; CI/CD workflows derive VERSION from the pushed tag (a leading `v` or `V` stripped) and never read it
+- If missing or empty, the Makefile uses the devel rule (short commit id)
 
 ## `site.txt` (Optional Official Site)
 
 - Optional single-line URL file in project root
 - Use it for the official site, homepage, docs root, support page, or update landing page
-- Never guess it
+- Never guess it, never derive it from the project name, org, FQDN or a git remote, and never write an `example.com` or placeholder host into it or into `official_site`; unset means unset (no key, no file, empty `OFFICIAL_SITE`)
 - If `site.txt` exists, it wins over `IDEA.md`, README, environment variables, and CI secrets
 - If `site.txt` and `IDEA.md` disagree, `site.txt` wins; update IDEA.md to match or remove the stale variable
 
 ## Metadata Priority Rules
 
 ### Version
-1. `release.txt` (when present)
-2. `Cargo.toml` package version
-3. explicit documented fallback for bootstrap/dev builds
+1. CI release: pushed tag with a leading `v` or `V` stripped (CI never reads `release.txt`)
+2. Local builds: `VERSION` environment variable (user override only; AI never sets it)
+3. `release.txt` (Makefile only, when present and non-empty)
+4. explicit documented fallback (`devel`)
 
 ### Official Site
 1. `site.txt` (when present)
@@ -1102,123 +1295,148 @@ BUILD_EPOCH="$(date -u +%s)"
 **Makefile pattern for build metadata and the Docker build macro** (the derived `BUILD_DATE` line sits immediately after the capture):
 
 ```makefile
-PROJECTNAME := {project_name}
-PROJECTORG  := {project_org}
-BINDIR      := binaries
-RELDIR      := releases
+PROJECT_NAME := {project_name}
+PROJECT_ORG  := {project_org}
+BINDIR      = $(PROJECT_TMP_DIR)/rust/bin
+RELDIR      = $(PROJECT_TMP_DIR)/rust/release
 TARGET      ?= x86_64-unknown-linux-musl
 
-VERSION     ?= $(shell cat release.txt 2>/dev/null || echo "devel")
+# Local builds only: VERSION env (user override, AI never sets it) > non-empty release.txt > devel rule (short commit id, "devel" outside git)
+VERSION     ?= $(shell v=; [ -r release.txt ] && v=$$(tr -d '[:space:]' < release.txt); if [ -n "$$v" ]; then echo "$$v"; else git rev-parse --short=7 HEAD 2>/dev/null || echo devel; fi)
 COMMIT_ID   := $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo "N/A")
 # BUILD_EPOCH is the single captured time source - captured once per build
 BUILD_EPOCH := $(shell date -u +%s)
 # Derived from BUILD_EPOCH - used only for the Docker OCI created annotation; never passed to cargo
 BUILD_DATE  := $(shell date -u -d @$(BUILD_EPOCH) +"%Y-%m-%dT%H:%M:%SZ")
 
-CARGO_CACHE ?= $(HOME)/.cargo/registry
-CARGO_GIT   ?= $(HOME)/.cargo/git
+INTERNAL_NAME ?= $(PROJECT_NAME)
+TMP_ROOT ?= $(if $(TMPDIR),$(TMPDIR),$(HOME)/.local/tmp)
+PROJECT_TMP_DIR ?= $(TMP_ROOT)/$(PROJECT_ORG)/$(INTERNAL_NAME)
+CARGO_CACHE ?= $(PROJECT_TMP_DIR)/rust/cargo
+CARGO_TARGET ?= $(PROJECT_TMP_DIR)/rust/target
+# Size cap of the Cargo target directory in MB (40 GB): a run that finds it at or over the cap empties it before building
+CARGO_TARGET_MAX_MB ?= 40960
+# Runs inside the toolchain container, in single-quoted `sh -c` scripts; a double-quoted script spells out the same test with `\$$`
+TRIM_CARGO_TARGET = { [ $$(du -sm target | cut -f1) -lt $(CARGO_TARGET_MAX_MB) ] || find target -mindepth 1 -delete; }
 
-DOCKER_MEM  ?= 4g
+# 8g, not 4g or 6g: a full test run is killed (exit 137) at 4g; 6g was the earlier default and left no headroom beside the Go projects' vulnerability scan, so the limit is the same 8g in every template
+DOCKER_MEM  ?= 8g
 DOCKER_CPUS ?= 2
 
+# CPU weight under contention (Docker's default is 1024): a build never starves the host's other work
+DOCKER_CPU_SHARES ?= 256
+
+# Hard ceiling in seconds for ONE container run, so a hung step can never hold a container for hours (raise it for a very long cross-compile)
+DOCKER_TIMEOUT ?= 3600
+
+
 # COMMIT_ID and BUILD_EPOCH are exported into the build environment so build.rs embeds them
-CARGO_DOCKER := docker run --rm \
-	--name $(PROJECTNAME)-$$(tr -dc 'a-z0-9' </dev/urandom | head -c8) \
-	--memory=$(DOCKER_MEM) --cpus=$(DOCKER_CPUS) \
+# Only Cargo's registry/ and git/ are cached: CARGO_HOME and RUSTUP_HOME hold the image's cargo, subcommands and toolchains, so a mount over them hides the toolchain
+CARGO_DOCKER := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthcheck \
+	--name $(PROJECT_NAME)-$$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8) \
+	--memory=$(DOCKER_MEM) --cpus=$(DOCKER_CPUS) --cpu-shares=$(DOCKER_CPU_SHARES) \
 	-v $(PWD):/app \
-	-v $(CARGO_CACHE):/usr/local/cargo/registry \
-	-v $(CARGO_GIT):/usr/local/cargo/git \
+	-v $(PROJECT_TMP_DIR):$(PROJECT_TMP_DIR) \
+	-v $(CARGO_CACHE)/registry:/usr/local/share/cargo/registry \
+	-v $(CARGO_CACHE)/git:/usr/local/share/cargo/git \
+	-v $(CARGO_TARGET):/app/target \
 	-w /app \
+	-e CARGO_HOME=/usr/local/share/cargo \
+	-e CARGO_TARGET_DIR=/app/target \
+	-e VERSION=$(VERSION) \
 	-e COMMIT_ID=$(COMMIT_ID) \
 	-e BUILD_EPOCH=$(BUILD_EPOCH) \
 	casjaysdev/rust:latest
 
 TARGETS          ?= x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm x86_64-apple-darwin aarch64-apple-darwin
-DOCKER_PLATFORMS ?= linux/amd64,linux/arm64
-REGISTRY         ?= ghcr.io/$(PROJECTORG)/$(PROJECTNAME)
+# {project_org}/{internal_name}, lowercased: an OCI repository component must be lowercase
+REGISTRY         ?= ghcr.io/$(shell printf '%s' '$(PROJECT_ORG)/$(INTERNAL_NAME)' | tr '[:upper:]' '[:lower:]')
 
-.PHONY: build release docker test dev clean
+.DEFAULT_GOAL := help
+.PHONY: build release docker test clean help
 
 build:
-	@mkdir -p $(BINDIR)
-	$(CARGO_DOCKER) cargo build --release --target $(TARGET)
-	@cp target/$(TARGET)/release/$(PROJECTNAME) $(BINDIR)/$(PROJECTNAME)
+	@mkdir -p $(BINDIR) $(CARGO_CACHE) $(CARGO_TARGET)
+	$(CARGO_DOCKER) sh -c "{ [ \$$(du -sm target | cut -f1) -lt $(CARGO_TARGET_MAX_MB) ] || find target -mindepth 1 -delete; } && cargo build --target $(TARGET)"
+	@cp $(CARGO_TARGET)/$(TARGET)/debug/$(PROJECT_NAME) $(BINDIR)/$(PROJECT_NAME)
 
 test:
 	@$(CARGO_DOCKER) sh -c " \
-		mkdir -p \"\$${TMPDIR:-/tmp}/$(PROJECTORG)\" && \
-		COVDIR=\$$(mktemp -d \"\$${TMPDIR:-/tmp}/$(PROJECTORG)/$(PROJECTNAME)-XXXXXX\") && \
+		mkdir -p \"$(PROJECT_TMP_DIR)/runs\" && \
+		COVDIR=\$$(mktemp -d \"$(PROJECT_TMP_DIR)/runs/run-XXXXXX\") && \
+		trap 'rm -rf \"\$$COVDIR\"' EXIT && \
+		{ [ \$$(du -sm target | cut -f1) -lt $(CARGO_TARGET_MAX_MB) ] || find target -mindepth 1 -delete; } && \
 		cargo tarpaulin --workspace --all-features --out Xml \
 			--output-dir \$$COVDIR --fail-under 60 && \
 		echo \"Tests complete - Coverage >= 60% required ✓\""
 
+# Builds only: it never tags, pushes or publishes (CI/CD does); production build: the release profile, version embedded
 release:
-	@mkdir -p $(BINDIR) $(RELDIR)
+	@mkdir -p $(RELDIR)
+	@rm -rf $(RELDIR)/*
 	@for target in $(TARGETS); do \
 		echo "Building $$target..."; \
-		$(CARGO_DOCKER) cargo build --release --target $$target || exit 1; \
+		$(CARGO_DOCKER) sh -c "{ [ \$$(du -sm target | cut -f1) -lt $(CARGO_TARGET_MAX_MB) ] || find target -mindepth 1 -delete; } && cargo --config .cargo/release-paths.toml build --release --target $$target" || exit 1; \
 		case $$target in \
-			x86_64-unknown-linux-musl)  OUT=$(PROJECTNAME)-linux-amd64 ;; \
-			aarch64-unknown-linux-musl) OUT=$(PROJECTNAME)-linux-arm64 ;; \
-			x86_64-pc-windows-gnu)      OUT=$(PROJECTNAME)-windows-amd64.exe ;; \
-			aarch64-pc-windows-gnullvm) OUT=$(PROJECTNAME)-windows-arm64.exe ;; \
-			x86_64-apple-darwin)        OUT=$(PROJECTNAME)-darwin-amd64 ;; \
-			aarch64-apple-darwin)       OUT=$(PROJECTNAME)-darwin-arm64 ;; \
+			x86_64-unknown-linux-musl)  OUT=$(PROJECT_NAME)-linux-amd64 ;; \
+			aarch64-unknown-linux-musl) OUT=$(PROJECT_NAME)-linux-arm64 ;; \
+			x86_64-pc-windows-gnu)      OUT=$(PROJECT_NAME)-windows-amd64.exe ;; \
+			aarch64-pc-windows-gnullvm) OUT=$(PROJECT_NAME)-windows-arm64.exe ;; \
+			x86_64-apple-darwin)        OUT=$(PROJECT_NAME)-darwin-amd64 ;; \
+			aarch64-apple-darwin)       OUT=$(PROJECT_NAME)-darwin-arm64 ;; \
 		esac; \
-		BIN=$(PROJECTNAME); case $$target in *windows*) BIN=$(PROJECTNAME).exe ;; esac; \
-		cp target/$$target/release/$$BIN $(BINDIR)/$$OUT; \
+		BIN=$(PROJECT_NAME); case $$target in *windows*) BIN=$(PROJECT_NAME).exe ;; esac; \
+		cp $(CARGO_TARGET)/$$target/release/$$BIN $(RELDIR)/$$OUT; \
 	done
-	@cp $(BINDIR)/$(PROJECTNAME)-* $(RELDIR)/
 	@echo "$(VERSION)" > $(RELDIR)/version.txt
 	@cd $(RELDIR) && FILES="$$(ls)" && sha256sum $$FILES > sha256.txt && sha512sum $$FILES > sha512.txt
 
+# Local platform only, loaded into the local image store; multi-arch publishing is CI/CD's job
 docker:
 	docker buildx build \
-		--platform $(DOCKER_PLATFORMS) \
+		--load \
 		--build-arg VERSION=$(VERSION) \
 		--build-arg COMMIT_ID=$(COMMIT_ID) \
+		--build-arg PROJECT_ORG=$(PROJECT_ORG) \
+		--build-arg PROJECT_NAME=$(PROJECT_NAME) \
 		--build-arg BUILD_DATE=$(BUILD_DATE) \
 		--build-arg BUILD_EPOCH=$(BUILD_EPOCH) \
 		-t $(REGISTRY):$(VERSION) -t $(REGISTRY):latest \
 		-f docker/Dockerfile .
 
-dev: build
-	docker run --rm -it \
-		--name $(PROJECTNAME)-dev-$$(tr -dc 'a-z0-9' </dev/urandom | head -c8) \
-		-v $(PWD):/app -w /app \
-		casjaysdev/rust:latest \
-		$(BINDIR)/$(PROJECTNAME)
-
 clean:
 	rm -rf $(BINDIR) $(RELDIR)
+
+help:
+	@echo "Targets:"
+	@echo "  build    Debug binary to $(BINDIR)/"
+	@echo "  test     Unit tests with coverage"
+	@echo "  release  Production binaries for all platforms and checksums to $(RELDIR)/"
+	@echo "  docker   Container image for the local platform (no push)"
+	@echo "  clean    Remove $(BINDIR)/ and $(RELDIR)/"
+	@echo "  help     This list"
 ```
 
 `BUILD_DATE` is never independently captured — it exists only where a Docker build needs the `org.opencontainers.image.created` label (`--build-arg BUILD_DATE=`), derived as `BUILD_DATE="$(date -u -d "@${BUILD_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)"`. The app itself never receives `BUILD_DATE`; it derives the date from the embedded epoch via `build_date()` below.
 
-**Example `build.rs` pattern** — the build environment exports `COMMIT_ID` and `BUILD_EPOCH`; `build.rs` maps them (plus the metadata files) to the `APP_*` variables `option_env!()` reads:
+**Example `build.rs` pattern** — the build environment exports `VERSION`, `COMMIT_ID` and `BUILD_EPOCH` (CI: per the version rule; local: the Makefile); `build.rs` maps them (plus `site.txt`) to the `APP_*` variables `option_env!()` reads:
 
 ```rust
 use std::{env, fs, path::Path};
 
 fn main() {
-    // Re-run this build script when either metadata file changes, otherwise
-    // bumping release.txt / site.txt would not invalidate the embedded constants.
-    println!("cargo:rerun-if-changed=release.txt");
+    // Re-run this build script when site.txt changes, otherwise bumping it
+    // would not invalidate the embedded constant.
     println!("cargo:rerun-if-changed=site.txt");
-
-    if Path::new("release.txt").exists() {
-        let version = fs::read_to_string("release.txt").unwrap();
-        println!("cargo:rustc-env=APP_VERSION={}", version.trim());
-    }
 
     if Path::new("site.txt").exists() {
         let site = fs::read_to_string("site.txt").unwrap();
-        println!("cargo:rustc-env=APP_OFFICIAL_SITE={}", site.trim());
+        println!("cargo:rustc-env=APP_OFFICIAL_SITE={}", site.lines().next().unwrap_or("").trim());
     }
 
     // Map build-environment variables to the APP_* names option_env!() reads.
     // BUILD_DATE is deliberately NOT mapped - the app derives it from BUILD_EPOCH.
-    for (src, dst) in [("COMMIT_ID", "APP_COMMIT_ID"), ("BUILD_EPOCH", "APP_BUILD_EPOCH")] {
+    for (src, dst) in [("VERSION", "APP_VERSION"), ("COMMIT_ID", "APP_COMMIT_ID"), ("BUILD_EPOCH", "APP_BUILD_EPOCH")] {
         println!("cargo:rerun-if-env-changed={}", src);
         if let Ok(val) = env::var(src) {
             println!("cargo:rustc-env={}={}", dst, val.trim());
@@ -1227,9 +1445,9 @@ fn main() {
 }
 ```
 
-**Example runtime constants** (`build_date()` uses `chrono` — an approved pure-Rust date/time crate, PART 5 → "Pure-Rust Library Stack"; add `chrono = "0.4"` to `[dependencies]`):
+**Example runtime constants** (`build_date()` uses `jiff` — an approved pure-Rust date/time crate, PART 5 → "Pure-Rust Library Stack"; add `jiff = "1"` to `[dependencies]`):
 ```rust
-pub const VERSION: &str = option_env!("APP_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+pub const VERSION: &str = option_env!("APP_VERSION").unwrap_or("devel");
 pub const OFFICIAL_SITE: &str = option_env!("APP_OFFICIAL_SITE").unwrap_or("");
 pub const COMMIT_ID: &str = option_env!("APP_COMMIT_ID").unwrap_or("N/A");
 pub const BUILD_EPOCH: &str = option_env!("APP_BUILD_EPOCH").unwrap_or("0");
@@ -1237,9 +1455,9 @@ pub const BUILD_EPOCH: &str = option_env!("APP_BUILD_EPOCH").unwrap_or("0");
 // Build date derived from BUILD_EPOCH (RFC 3339 UTC); "N/A" when unset
 pub fn build_date() -> String {
     match BUILD_EPOCH.parse::<i64>() {
-        Ok(n) if n > 0 => chrono::DateTime::from_timestamp(n, 0)
-            .map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string())
-            .unwrap_or_else(|| "N/A".into()),
+        Ok(n) if n > 0 => jiff::Timestamp::from_second(n)
+            .map(|t| t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
+            .unwrap_or_else(|_| "N/A".into()),
         _ => "N/A".into(),
     }
 }
@@ -1258,7 +1476,7 @@ All machine-dependent settings MUST be detected at runtime on the target machine
 | OS / architecture | `std::env::consts`, target info | hardcode dev machine values |
 | Home/config/data dirs | platform APIs / env vars | hardcode absolute dev paths |
 | Locale | `LANG`, platform locale APIs | assume English-only unless documented |
-| Theme preference | OS theme APIs / config | assume dark/light universally |
+| Theme preference | `theme` config key (default `dark`); OS theme APIs only when it is `auto` | assume dark/light universally |
 | Terminal capability | TTY + TERM + negotiated features | assume ANSI/alt-screen support |
 | Display stack | X11 (`DISPLAY`) **and** Wayland (`WAYLAND_DISPLAY`) detection — both backends supported, runtime-selected | assume GUI exists; ship X11-only or Wayland-only |
 | CPU / memory | runtime detection if needed | tune only for dev hardware |
@@ -1302,29 +1520,28 @@ Applications write `app.log` and `error.log` to the platform log directory. Rota
 ### Configuration
 
 ```yaml
-logging:
+log:
   # Global log level: debug, info, warn, error
   level: warn
+  # Rotation policy for every log
+  rotate: weekly,50MB
+  # Rotated files to keep
+  keep: none
 
-  # All log types share these options:
-  #   filename: name of log file
-  #   format: output format (text, json)
-  #   rotate: rotation policy
-  #   keep: retention policy
-  #   compress: compress rotated logs (only useful if keep > 0)
+  # Each log type (log.app, log.error) has these options:
+  #   file: name of log file
+  #   type: output format (text, json)
+  #   rotate: rotation policy of that log, overriding log.rotate
+  #   compress: compress rotated logs (only useful when keep is not none)
 
   app:
-    filename: app.log
-    format: text
-    rotate: weekly,50MB
-    keep: none
+    file: app.log
+    type: text
     compress: false
 
   error:
-    filename: error.log
-    format: text
-    rotate: weekly,50MB
-    keep: none
+    file: error.log
+    type: text
     compress: false
 ```
 
@@ -1347,16 +1564,18 @@ logging:
 | `--help` | `-h` | — | Show help and exit 0 |
 | `--version` | `-v` | — | Show version and exit 0 |
 | `--debug` | — | — | Enable debug output |
-| `--color` | — | `auto` (default) / `yes` / `no` | Color output — `auto`: TTY detect; `yes`: force on; `no`: force off and remove emojis |
+| `--color` | — | `auto` (default) / `on` / `off` (any truthy/falsey value) | ANSI output — `auto`: TTY detection; `on`: force ANSI (including under `TERM=dumb`, never under a non-empty `NO_COLOR`); `off`: disable ANSI and emojis |
+| `--shell` | — | `completions` / `init` [SHELL] | Print the completion script or the init command and exit 0 (every binary with a CLI surface; "Shell Completions (Built-in)") |
 
 - `--color auto` and `--color=auto` (space and `=` forms) must both work — `clap` handles this natively; no extra parsing needed.
 - **No escalation** — `--help` and `--version` must never be gated behind privilege checks; never call `nix::unistd::getuid()` or any capability check before help/version output.
 
 ## Output Rules
 
-- Respect `NO_COLOR`
-- Respect `TERM=dumb`
-- Respect non-TTY stdout/stderr
+- Automatic ANSI color and emoji output requires stdout to be a TTY. A non-empty `NO_COLOR` disables all ANSI color and emoji output, and nothing overrides it (no flag and no setting).
+- `--color=off` always disables ANSI color and emojis. `--color=on` explicitly forces ANSI color and is the only override for `TERM=dumb`; it does not enable emojis or override other plain-output restrictions.
+- `TERM=dumb` disables automatic and configured color and all emoji output. Explicit `--color=on` may force ANSI sequences, but configured color and emoji settings cannot override `TERM=dumb`.
+- Respect non-TTY stdout/stderr for automatic output; explicit output flags may force ANSI only.
 - Provide machine-readable output when the app advertises it (`--json`, `--plain`, etc.)
 - Help/version output must show the **actual invoked binary name**
 - **No escalation** — help at every level (main, subcommand, nested) must never call `sudo`, require root/admin, or check privilege state; exit immediately with the help text.
@@ -1370,7 +1589,7 @@ logging:
 | **Durations** | Largest fitting unit, at most two units, correct singular/plural: <60 s → seconds · ≥60 s → minutes · ≥60 min → hours · ≥24 h → days | `1 second` · `45 seconds` · `3 minutes` · `2 minutes 5 seconds` · `2 hours` · `1 hour 30 minutes` · `3 days 4 hours` |
 | **Sizes** | 1024 boundaries, full unit names, singular/plural, at most one decimal (drop `.0`): bytes → kilobytes → megabytes → gigabytes → terabytes | `1 byte` · `512 bytes` · `1 kilobyte` · `2.5 megabytes` · `5 gigabytes` · `1.2 terabytes` |
 | **Counts** | Locale-aware thousands separators | `12,847` |
-| **Timestamps** | Display format `%B %d, %Y at %H:%M:%S %Z` (zero-padded day) | `January 05, 2026 at 14:03:07 UTC` |
+| **Timestamps** | Display format `%B %d, %Y at %H:%M:%S %Z` (zero-padded day) for English; another language uses its own locale layout, month names and digits (the same `format.datetime` contract as the server templates), in the local zone | `January 05, 2026 at 14:03:07 UTC` |
 
 | Rule | Detail |
 |------|--------|
@@ -1381,7 +1600,7 @@ logging:
 
 ## NO_COLOR Support
 
-When `NO_COLOR` is set and non-empty, disable ANSI color output. If the TUI depends on richer formatting, fall back to CLI/plain output instead of forcing a degraded pseudo-TUI.
+When `NO_COLOR` is set and non-empty, disable all ANSI color and emoji output: plain text, and nothing overrides it, not `--color=on` and not `output.color`/`output.emoji`. `TERM=dumb` still blocks configured color; while `NO_COLOR` is unset, only `--color=on` overrides it. `--color` takes `auto` or any truthy/falsey value (`on`/`off`, `yes`/`no`, `1`/`0`), as `--color=value` or `--color value`. `--color=off` always wins. If the TUI depends on richer formatting, fall back to CLI/plain output instead of forcing a degraded pseudo-TUI.
 
 | Condition | GUI | TUI | CLI |
 |-----------|-----|-----|-----|
@@ -1396,52 +1615,96 @@ When `NO_COLOR` is set and non-empty, disable ANSI color output. If the TUI depe
 ```rust
 /// Return true if color output should be used
 pub fn color_enabled(force_color: Option<bool>) -> bool {
-    // 1. CLI flag overrides everything
+    // A non-empty NO_COLOR disables all color; nothing overrides it.
+    if std::env::var("NO_COLOR").map(|v| !v.is_empty()).unwrap_or(false) {
+        return false;
+    }
+    if force_color == Some(false) {
+        return false;
+    }
+    // TERM=dumb blocks configured and automatic color; an explicit --color=on is the sole override.
+    if std::env::var("TERM").map(|v| v == "dumb").unwrap_or(false) {
+        return force_color == Some(true);
+    }
     if let Some(forced) = force_color {
         return forced;
     }
-    // 2. Config file (if applicable)
     if let Some(cfg) = get_config() {
         if cfg.output.color_set {
             return cfg.output.color;
         }
     }
-    // 3. NO_COLOR env var (non-empty = disable)
     if std::env::var("NO_COLOR").map(|v| !v.is_empty()).unwrap_or(false) {
         return false;
     }
-    // 4. Auto-detect: TTY + TERM support
-    if !atty::is(atty::Stream::Stdout) {
-        return false;
-    }
-    if std::env::var("TERM").map(|v| v == "dumb").unwrap_or(false) {
-        return false;
-    }
-    true
+    atty::is(atty::Stream::Stdout)
 }
 ```
 
-CLI and TUI output MUST gate on `color_enabled(None)` — never a separate
-ad hoc `NO_COLOR` check. `ratatui`/`crossterm` do NOT auto-detect
-`NO_COLOR` — check `color_enabled(None)` before constructing styles and
-fall back to `Style::default()` (no `fg`/`bg`) when it returns `false`.
-Raw ANSI escapes in the CLI path are likewise not NO_COLOR-aware by
-themselves and must check `color_enabled()` explicitly.
+CLI and TUI output MUST gate on `color_enabled(force_color)`, where
+`force_color` is the parsed `--color=on|off` override or `None` for `auto` —
+never a separate ad hoc `NO_COLOR` check. `ratatui`/`crossterm` do NOT
+auto-detect `NO_COLOR` — check the resolved `color_enabled` result before
+constructing styles and fall back to `Style::default()` (no `fg`/`bg`) when
+it returns `false`. Raw ANSI escapes in the CLI path must use the same
+resolved result.
 
-## Color Palette (TUI/CLI/GUI)
+## Theme System (GUI / TUI / CLI)
 
-**This is a single native binary — there is no Web CSS palette. TUI/CLI
-and GUI theming are defined separately, and neither uses literal hex:**
+**Default: dark. Always.** Every GUI and TUI supports three modes:
 
-### TUI/CLI — ANSI-mapped
+| Mode | Behaviour |
+|------|-----------|
+| `dark` | Dark background, light text — the default |
+| `light` | Light background, dark text |
+| `auto` | Follows the OS preference |
 
-Terminals render a fixed, user-configured 16/256-color set, so TUI/CLI
-map semantic roles to the nearest ANSI color instead of literal hex:
+Rules:
+
+- The mode is the config key `theme` (`dark` default, `light`, `auto`) in the user config file. The GUI/TUI settings screen has one theme control that cycles dark, light, auto and writes the key. There is no `--theme` flag: the standard flag set (see "Standard CLI Flags") is unchanged, and `--color` controls color output only (`auto`/`yes`/`no`), never light versus dark.
+- The user's choice always wins over OS detection and persists across restarts.
+- `auto` resolves through OS theme detection (see "Theme detection") and re-resolves on live OS changes without a restart where the OS API supports it. Where no preference can be read (most terminals, BSD without a GUI), `auto` resolves to dark.
+- The mode is resolved once into a single `Theme` value that is passed down the UI tree. Widgets never read the OS theme and never hold color values themselves.
+- Automatic color is disabled by non-empty `NO_COLOR`, `TERM=dumb`, or non-TTY stdout. `--color=off` always disables color; `--color=on` forces ANSI, including under `TERM=dumb` (never under a non-empty `NO_COLOR`); configured `output.color: true` applies only while `NO_COLOR` is unset and never overrides `TERM=dumb`; nothing overrides a non-empty `NO_COLOR`. These output choices never change the stored `theme` setting.
+- Colors come only from the design tokens (`~/.claude/memory/ui_ux_conventions.md` → Design Token System) and only in the pre-checked token pairings (WCAG 2.1 AA, 4.5:1 minimum). The OS or toolkit high-contrast mode is honored where it exposes one.
+
+### Theme struct (GUI and true-color TUI)
+
+```rust
+// Theme is built once from the design tokens for the resolved mode and passed through the UI tree.
+// It is the only place hex values live; widgets read fields, never literals.
+pub struct Theme {
+    pub bg: Color, pub bg_subtle: Color, pub bg_elevated: Color,
+    pub bg_overlay: Color, pub bg_inset: Color,
+    pub fg: Color, pub fg_muted: Color, pub fg_subtle: Color,
+    pub fg_disabled: Color, pub fg_on_accent: Color, pub fg_link: Color,
+    pub border_subtle: Color, pub border: Color, pub border_strong: Color,
+    pub accent: Color, pub accent_hover: Color, pub accent_pressed: Color,
+    pub accent_subtle: Color, pub accent_fg: Color,
+    pub success: StatusColors, pub warning: StatusColors,
+    pub error: StatusColors, pub info: StatusColors,
+}
+
+// StatusColors carries the three token roles every status color needs.
+pub struct StatusColors { pub fg: Color, pub bg: Color, pub border: Color }
+```
+
+How each surface uses it:
+
+- **GUI:** the toolkit theme is built from the resolved `Theme`, never from the toolkit's own OS-driven default; the accent and the light/dark mode come from the resolved mode.
+- **Screen readers, GUI mode (interim rule):** a GUI toolkit without a platform accessibility adapter (UI Automation, AT-SPI2, NSAccessibility) cannot expose its widgets to a screen reader, so the GUI is never the only way to do anything: every GUI and TUI function also exists as a CLI command, whose plain line-oriented output is the screen-reader path (the full-screen TUI is not), the help says so, and the GUI is never forced on a user. A toolkit that ships its adapters meets the full screen-reader requirement and this bullet is removed.
+- **TUI:** true-color terminals (`COLORTERM` = `truecolor` or `24bit`) use the `Theme`; any other terminal uses the 16-color ANSI mapping below. Plain CLI output uses the ANSI mapping only.
+
+## Color Palette (TUI/CLI)
+
+**This is a single native binary — there is no Web CSS palette. Hex values exist only in the `Theme` built from the design tokens; 16-color terminals and CLI output map the same roles to ANSI indices instead:**
 
 | Role | Dark ANSI | Light ANSI |
 |------|-----------|------------|
 | `foreground` | `BrightWhite` | `Black` |
 | `muted` | `White` | `DarkGray` |
+| `subtle` / `disabled` | `BrightBlack` | `BrightBlack` |
+| `on_accent` | `Black` | `White` |
 | `primary` / `accent` | `BrightMagenta` | `Blue` |
 | `secondary` / `success` | `BrightGreen` | `Green` |
 | `warning` | `BrightYellow` | `Yellow` |
@@ -1456,6 +1719,9 @@ map semantic roles to the nearest ANSI color instead of literal hex:
 pub struct TerminalPalette {
     pub foreground: String,
     pub muted: String,
+    pub subtle: String,
+    pub disabled: String,
+    pub on_accent: String,
     pub primary: String,
     pub success: String,
     pub warning: String,
@@ -1466,7 +1732,8 @@ pub struct TerminalPalette {
 
 pub fn terminal_palette_dark() -> TerminalPalette {
     TerminalPalette {
-        foreground: "15".into(), muted: "7".into(), primary: "13".into(),
+        foreground: "15".into(), muted: "7".into(), subtle: "8".into(),
+        disabled: "8".into(), on_accent: "0".into(), primary: "13".into(),
         success: "10".into(), warning: "11".into(), error: "9".into(),
         info: "12".into(), border: "13".into(),
     }
@@ -1474,19 +1741,13 @@ pub fn terminal_palette_dark() -> TerminalPalette {
 
 pub fn terminal_palette_light() -> TerminalPalette {
     TerminalPalette {
-        foreground: "0".into(), muted: "8".into(), primary: "4".into(),
+        foreground: "0".into(), muted: "8".into(), subtle: "8".into(),
+        disabled: "8".into(), on_accent: "15".into(), primary: "4".into(),
         success: "2".into(), warning: "3".into(), error: "1".into(),
         info: "4".into(), border: "4".into(),
     }
 }
 ```
-
-### GUI — native theming only
-
-GUI never consumes `TerminalPalette` or any literal hex palette. It
-detects light/dark only (the `dark-light` crate / OS theme APIs — see
-"Theme detection" above) and lets the native toolkit apply its own
-light/dark widget theme.
 
 ---
 
@@ -1510,8 +1771,8 @@ Before building a new TUI view, GUI widget, or CLI output helper, check for an e
 
 **This is a single native binary — there is no Web CSS to reuse.** Styling reuse instead means: never invent a second color palette, a second set of semantic role names, or a second theme-detection mechanism alongside the ones already defined above.
 
-- **TUI/CLI:** always style through the existing `TerminalPalette` struct and its semantic fields (`foreground`, `muted`, `primary`, `success`, `warning`, `error`, `info`, `border`) and the existing `terminal_palette_dark()`/`terminal_palette_light()` functions — never a new hardcoded ANSI index or a second palette struct. New TUI/CLI output reuses `ratatui::style::Color::Indexed()` built from the palette; a genuinely new style still derives from a `TerminalPalette` field, never a literal color value.
-- **GUI:** never invent a custom color palette or literal hex values. Reuse the existing native-theming path (the `dark-light` crate for OS light/dark detection, the project's chosen GUI toolkit's native theming) so widgets automatically match the user's OS theme — the same "no literal hex, detect and defer to the platform" rule already established in Color Palette (TUI/CLI/GUI) above.
+- **TUI/CLI:** always style through the existing `Theme` (true-color) or `TerminalPalette` struct (16-color/CLI) and its semantic fields (`foreground`, `muted`, `subtle`, `disabled`, `on_accent`, `primary`, `success`, `warning`, `error`, `info`, `border`) and the existing `terminal_palette_dark()`/`terminal_palette_light()` functions — never a new hardcoded ANSI index or a second palette struct. New TUI/CLI output reuses `ratatui::style::Color::Indexed()` built from the palette; a genuinely new style still derives from a `TerminalPalette` field, never a literal color value.
+- **GUI:** never invent a custom color palette or a literal hex value at a widget call site: read the `Theme` passed down the UI tree (hex values live only in the `Theme` built from the design tokens, see Theme System above). A genuinely new semantic color is added to the token-built `Theme`, not inlined.
 
 ```rust
 // CORRECT — new TUI element styled from the existing palette, no new
@@ -1550,7 +1811,7 @@ All gates execute inside the project Docker container (PART 5 → "Docker Rule")
 
 ## Coverage Gate
 
-`ci.yml` MUST enforce a minimum test coverage threshold. The threshold is declared in `IDEA.md ## Business logic` (free-form prose — e.g., "minimum test coverage: 75%"). If `IDEA.md` does not specify a value, the **default is 60%**. The `test:` Makefile target already enforces a hardcoded 60% floor (PART 6 → "Build Metadata"); when `IDEA.md` declares a different threshold, update that hardcoded value to match — the Makefile check and the CI gate below must never disagree.
+`ci.yml` MUST enforce a minimum test coverage threshold. The threshold is declared in `IDEA.md ## Project variables` (`coverage_minimum: 75`). If `IDEA.md` does not specify a value, the **default is 60%**. The `test:` Makefile target already enforces a hardcoded 60% floor (PART 6 → "Build Metadata"); when `IDEA.md` declares a different threshold, update that hardcoded value to match — the Makefile check and the CI gate below must never disagree.
 
 - Use `cargo tarpaulin` (preferred for Linux musl) or `cargo llvm-cov` (works on more targets) — both pre-installed in `casjaysdev/rust:latest`
 - CI MUST fail when coverage drops below the threshold; a passing build with uncovered code is a silent regression
@@ -1560,7 +1821,7 @@ All gates execute inside the project Docker container (PART 5 → "Docker Rule")
 # Example (Docker-wrapped) — fails if total coverage < threshold
 THRESHOLD="${COVERAGE_MIN:-60}"
 docker run --rm \
-  --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
+  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
   -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
   cargo tarpaulin --workspace --all-features --fail-under "$THRESHOLD"
 ```
@@ -1574,6 +1835,24 @@ docker run --rm \
 - Snapshot/golden tests are allowed for stable text output and rendering state, but must be intentionally reviewed
 - Fixes must include a test when the behavior is testable
 
+## Spec-Driven Tests (What the Tests Must Catch)
+
+**Tests are written from this spec, so every violation of the spec fails a test.** "The tests pass" must mean "the project does what the spec says".
+
+| Spec element | Required test |
+|--------------|---------------|
+| Ordered sequence (startup and shutdown, first-run steps, migrations) | Assert the order, not only the end state. Example: the spec orders the settings migration before the UI reads settings; a start that reads first fails the test. A unit test records the named steps with fakes; the integration or instrumented test confirms the real result |
+| Checklist item (`□`, `- [ ]`) that describes observable behavior | One test per item that fails when the item is violated; an item no test can observe (wording, documentation) is checked in review |
+| MUST / NEVER rule | A positive and a negative test (a POST-only action rejects any other method; a value that must never be logged never appears in the log) |
+| Defined error, status, exit code or message | A test that triggers it and asserts the exact code and message |
+| Default value and limit | A zero-config test asserting the default, and tests at, below and above each limit |
+| Every UI state (loading, empty, error, success, disabled, degraded) | A test that puts the app in that state and asserts what the user sees |
+
+- Each test is named after the spec rule it proves (for example `startup_migrates_settings_before_ui`), so a failure points at the rule
+- Ordered steps are observable: the code runs an ordered sequence through named steps that a unit test can record, never one opaque function
+- A spec rule that cannot be tested as written is a spec defect: record it in `TODO.AI.md`; never guess
+- A failing test is fixed by fixing the code; a test is never skipped, deleted or loosened to make a change pass
+
 ## Debug Rules
 
 - Release builds default to user-friendly error messages
@@ -1582,7 +1861,7 @@ docker run --rm \
 - Panic/backtrace behavior must be intentional and documented
 - GUI/TUI debug tooling must not leak into normal production UX by default
 
-**Standard exit codes (MUST):** `0` success · `1` general/runtime error, returned via `fn main() -> std::process::ExitCode` (or an explicit `std::process::exit(1)`) · `2` usage error (bad flags/args — matches `clap`'s own default). `--help`/`--version` always exit `0`. Never invent additional exit codes without documenting them in `--help` output.
+**Output streams and exit codes (MUST):** data and requested output go to stdout; every error message, usage error, warning and `SKIP:` reason goes to stderr, never stdout, and every non-zero exit is preceded by one line on stderr saying what failed. Exit codes follow one standard set: `0` success (`--help`, `--version`, a graceful shutdown included) · `1` general/runtime error (includes a recovered panic and a failed check) · `2` usage error (bad flags/args, matches Go's own `flag` package and Rust's `clap`) · `65` bad input data (`EX_DATAERR`) · `66` input or resource not found (`EX_NOINPUT`) · `69` a required service or capability is unavailable (`EX_UNAVAILABLE`) · `74` I/O error (`EX_IOERR`) · `75` temporary failure (`EX_TEMPFAIL`) · `77` permission denied or authentication failed (`EX_NOPERM`) · `78` invalid configuration (`EX_CONFIG`). `126`, `127` and `128+n` belong to the shell and are never returned on purpose. Use the most specific code and document every code above `2` in `--help`; never invent another one.
 
 **Panic messaging under `panic = "abort"` (MUST):** this template's release profile sets `panic = "abort"` (see Build Rules) — correct for a short-lived CLI/GUI/TUI binary, but it means a panic terminates the process immediately via `abort()` and CANNOT be caught/continued with `catch_unwind`. To still avoid a raw Rust backtrace reaching a normal user, install a custom panic hook at the top of `main()` that prints a clean, user-facing message before the unavoidable abort happens:
 
@@ -1627,6 +1906,7 @@ Note the process still terminates via the platform's abort signal (exit code `13
 - Validate all untrusted input
 - Prefer safe Rust and audited crates
 - Use `rustls` for TLS. On macOS and Windows, the platform-native TLS APIs (`security-framework` on Apple, Schannel via `windows`/`windows-sys` on Windows) are also acceptable since they reach the OS through Apple frameworks / Windows system DLLs that are already in our allowed runtime set. On Linux/BSD, do **not** fall back to GnuTLS or system OpenSSL — they would require a `*-sys` exception per PART 0, and `rustls` covers the use case
+- **Post-quantum key exchange:** enable `rustls` with the `aws-lc-rs` provider and its `prefer-post-quantum` feature (`X25519MLKEM768` first, classical groups after it) on every listener and every outbound client. The `ring` provider has no ML-KEM and `rustls` has deprecated it; `aws-lc-rs` (pre-granted above) vendors C, which is allowed because every release target still passes the static check. Every crate that brings its own TLS uses the same provider (`reqwest` 0.13 with `rustls-no-provider`, the app installing the provider once at start with `rustls::crypto::aws_lc_rs::default_provider().install_default()`), so `cargo tree -i ring` prints nothing. The project never removes the hybrid group from a configuration that has it. Symmetric keys and hash outputs are 256-bit (AES-256-GCM, SHA-256), which keeps about 128 bits against a quantum attacker, so they stay and no 128-bit key is used for anything that must last. A stored or signed object names its algorithm so it can change later, and a post-quantum algorithm is used as a hybrid with the classical one. A test starts a listener, connects with a client that offers `X25519MLKEM768` and asserts that group is negotiated, a client offering only classical groups still connects, and the static check runs on the release binary (the "Post-Quantum Readiness" section of the server templates).
 - Use `secrecy` for in-memory secret handling
 - For OS-level secret storage, use pure-Rust crates that speak the platform protocol directly: `secret-service` (Linux/BSD freedesktop Secret Service over D-Bus), the `security-framework` Rust binding to Apple frameworks (counts as an Apple-frameworks dependency, not third-party C), and the `windows` / `windows-sys` crates for Windows DPAPI / Credential Manager. Do **not** link to `libsecret` / `libgnome-keyring` / `kwallet` directly — those would be `*-sys` C deps and would need an IDEA.md exception per PART 0 → "Rust-Only Application"
 
@@ -1675,7 +1955,9 @@ No hidden telemetry. Any analytics, crash reporting, or update pings must be doc
 | Least privilege | CI tokens/permissions default to read-only |
 | Pinned actions | Third-party actions pinned to full commit SHAs; verify runtime and maintenance status on every SHA update |
 | No unsafe fork secrets | Fork PRs do not receive secrets or publish permissions |
-| Version precedence | `release.txt` wins when present |
+| Secret scanning | truffleHog on push, PR and weekly: `verified` and `unknown` block range scans, `verified` blocks full-history scans; exclusions only in `.github/trufflehog-exclude.txt`; doc examples use `{user}:{password}` placeholders (see Secret Scan Job) |
+| Version precedence | CI release = pushed tag with a leading `v` or `V` stripped; CI never reads `release.txt`; local Makefile builds = `VERSION` env (user override, AI never sets it) > non-empty `release.txt` > devel rule (short commit id, `devel` outside git) |
+| **Generated text is fully expanded** | Release notes, release names and descriptions, asset names and links, labels and any other text a workflow generates MUST contain real values, never a literal `${VAR}`, `${{ … }}` or a spec placeholder such as `{project_name}`. Shell: build a file with an unquoted heredoc or `printf` (a quoted heredoc is only for text that must stay literal). GitHub/Gitea/Forgejo YAML values use `${{ env.X }}`; shell `${X}` is not expanded there. GitLab keywords outside `script:` (`release:` name, description and assets, `artifacts:paths`) expand only `$VAR` / `${VAR}`, never `${VAR:0:7}` or `${VAR#v}`: compute the value in an upstream job and pass it with a dotenv report. Jenkins: Groovy `"…"` strings interpolate, `'…'` strings do not. Any workflow that builds its own notes or description file runs the guard step below before publishing |
 | Site precedence | `site.txt` wins when present |
 | Verifiable outputs | Releases publish aggregate `sha256.txt` / `sha512.txt` checksum files and an SBOM (always); provenance/attestation when the platform supports it |
 | Single build time source | Every build job — on every provider (GitHub Actions, Gitea/Forgejo, GitLab CI, Jenkins) — captures `BUILD_EPOCH="$(date -u +%s)"` exactly once and exports it to the build environment so `build.rs` embeds it (PART 6). `BUILD_DATE` is never independently captured; where a Docker build needs the OCI `image.created` label, derive it (`date -u -d "@${BUILD_EPOCH}" +%Y-%m-%dT%H:%M:%SZ`) and pass both via `--build-arg BUILD_EPOCH=` / `--build-arg BUILD_DATE=` |
@@ -1694,7 +1976,7 @@ Set `contents: read` at the workflow level as the read-only baseline. Grant writ
 |------------|-------|-----|
 | `contents: read` | All jobs (baseline) | Checkout |
 | `contents: write` | Release job only | Create GitHub release, upload assets |
-| `packages: write` | Release job only | Push images to `ghcr.io` |
+| `packages: write` | Image publish job only | Push images to the registry ("Container Image Publishing") |
 | `id-token: write` | Release job only | OIDC token for Sigstore/cosign artifact signing |
 | `attestations: write` | Release job only | GitHub artifact attestation (SBOM, provenance) |
 
@@ -1706,7 +1988,7 @@ permissions:
 jobs:
   build:
     # Inherits read-only — no overrides needed
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     ...
 
   release:
@@ -1734,13 +2016,13 @@ Every external action (`uses: owner/action@...`) MUST be pinned to a full commit
 - uses: actions/checkout@v4
 
 # Correct — SHA is immutable
-- uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 ```
 
 **When updating a pinned SHA**, verify three things:
 
 1. **Action is still maintained** — check the upstream repo is not archived, deprecated, or abandoned
-2. **Runtime is still supported** — open the action's `action.yml` at the new SHA and check `runs.using`; if it names a runtime that GitHub has deprecated or scheduled for removal, the action will silently fail after that date. Example: `node20` is removed from GitHub-hosted runners on **2026-09-16** — any action still on `node20` must be updated to a SHA where it has migrated to `node24` — all common `actions/*` and `docker/*` actions have already done so
+2. **Runtime is still supported** — open the action's `action.yml` at the new SHA and check `runs.using`; if it names a runtime that GitHub has deprecated or scheduled for removal, the action will silently fail after that date. Example: `node20` is removed from GitHub-hosted runners on **2026-09-23** — any action still on `node20` must be updated to a SHA where it has migrated to `node24` — all common `actions/*` and `docker/*` actions have already done so
 3. **No supply-chain change** — skim the diff between the old and new SHA; unexpected new dependencies, changed entrypoints, or network calls added to setup steps are red flags
 
 **Renovate** (`renovate.json`) is the only supported dependency update tool — it updates GitHub Actions SHAs, Docker image digests, and Cargo deps across all providers in a single config (see `cicd_conventions.md`). Renovate does not do the runtime verification — that is always a manual check.
@@ -1766,24 +2048,25 @@ Every project ships workflow files for all five CI/CD providers. Same gates, dif
 
 **Workflow creation order — not all workflows carry the same risk:**
 1. **Security-only workflows** (secret scan, SHA/digest policy, dependency audit) — no build dependency; safe to add anytime
-2. **`ci.yml` and `release.yml`** — add **last**, only after all code is complete, `make test` passes, and the lint gate is clean; these trigger a full build on push and will fail immediately if the code is not ready
+2. **`ci.yml`, `release.yml` and `docker.yml`** — add **last**, only after all code is complete, `make test` passes, and the lint gate is clean; these trigger a full build on push and will fail immediately if the code is not ready
 
 Rust projects never have `build-toolchain.yml` — `casjaysdev/rust:latest` is maintained externally and needs no per-project rebuild workflow.
 
 | Provider | Workflow location | Syntax |
 |----------|------------------|--------|
-| GitHub | `.github/workflows/ci.yml` / `release.yml` | GitHub Actions |
+| GitHub | `.github/workflows/ci.yml` / `release.yml` / `docker.yml` | GitHub Actions |
 | GitLab | `.gitlab-ci.yml` (stages: build, test, security, release) | GitLab CI |
-| Gitea | `.gitea/workflows/ci.yml` / `release.yml` | GitHub Actions (act runner) |
-| Forgejo | `.forgejo/workflows/ci.yml` / `release.yml` | GitHub Actions (act runner) |
+| Gitea | `.gitea/workflows/ci.yml` / `release.yml` / `docker.yml` | GitHub Actions (act runner) |
+| Forgejo | `.forgejo/workflows/ci.yml` / `release.yml` / `docker.yml` | GitHub Actions (act runner) |
 | Jenkins | `Jenkinsfile` (parallel stages: Build / Test / Security / Release) | Declarative Pipeline |
 
 **Workflow purposes:**
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| `ci.yml` | push + pull_request + weekly schedule (security jobs only on schedule) | `cargo fmt --check`, `cargo clippy`, `cargo test`, coverage gate, `cargo build --release`, truffleHog secret scan, workflow-policy SHA check, `cargo audit`, Trivy image scan |
-| `release.yml` | tag push (`v*`) + workflow_dispatch | Build statically linked artifacts for the supported target matrix, sign, upload to GitHub Releases, publish SBOM and checksums |
+| `ci.yml` | push + pull_request + weekly schedule (security jobs only on schedule) | `cargo fmt --check`, `cargo clippy`, `cargo test`, coverage gate, `cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl`, truffleHog secret scan, workflow-policy SHA check, `cargo audit`, Trivy image scan |
+| `release.yml` | tag push (a stable tag, with or without a leading `v` or `V`) + workflow_dispatch | Build statically linked artifacts for the supported target matrix, sign, upload to GitHub Releases, publish SBOM and checksums |
+| `docker.yml` | non-documentation push to `main`, version tags, `*-beta` tags + workflow_dispatch | Publish the multi-architecture container image ("Container Image Publishing") |
 
 In addition to the workflows, every repository ships:
 
@@ -1799,19 +2082,189 @@ In addition to the workflows, every repository ships:
 
 **GitHub Actions job ordering (`needs:`):**
 
-- `ci.yml`: `lint` and `test` run in parallel → `build` needs: test → `upload-artifacts` needs: build; security jobs (`secret-scan`, `workflow-policy`, `vuln-scan`, `image-scan`) run in parallel with each other
+- `ci.yml`: `lint` and `test` run in parallel → `build` needs: lint and test; coverage collection and the 60% enforcement are steps of the `test` job, never a separate job; security jobs (`secret-scan`, `workflow-policy`, `vuln-scan`, `image-scan`) run in parallel with each other
 - `release.yml`: `build` → `release` (needs: build); release job always re-runs its own build inline
 - Cross-workflow ordering via branch protection; never `workflow_run`
 
 **GitLab CI**: security jobs run in the `security` stage (parallel by default). Release stage triggered by `$CI_COMMIT_TAG`.
 
-**Jenkins**: `Security` stage uses `parallel {}`. `Release` stage uses `when { tag 'v*' }`.
+**Jenkins**: `Security` stage uses `parallel {}`. `Release` stage uses `when { tag pattern: '^[vV]?[0-9]+\\.[0-9]+\\.[0-9]+$', comparator: 'REGEXP' }`.
 
 CI MUST fail on all providers when tests, coverage gates, secret scans, dependency checks, or release validation fail. Never accept a weaker gate on one provider than another.
 
+### Container Image Publishing
+
+`make docker` builds the local platform only. CI publishes the multi-architecture image (`linux/amd64` and `linux/arm64`) built from `docker/Dockerfile`, on every provider the project ships workflows for. A push to `main` that changes more than documentation publishes `:{commit}`; a stable version tag adds `:{version}`, `:latest` and `:{YYMM}`; a `*-beta` tag adds `:beta`. When `docker/Dockerfile.dev` exists, a push to `main` also publishes `:devel` from it.
+
+| Provider | File and job | Registry | Credential | Permission |
+|----------|--------------|----------|------------|------------|
+| GitHub | `.github/workflows/docker.yml` | `ghcr.io` | `secrets.GITHUB_TOKEN` | `packages: write` on the publish job |
+| Gitea | `.gitea/workflows/docker.yml` | the server's own host | `secrets.PKG_REGISTRY_TOKEN`, a package-scoped token (the job token is not accepted by the registry) | the token's package write scope |
+| Forgejo | `.forgejo/workflows/docker.yml` | the server's own host | `secrets.PKG_REGISTRY_TOKEN`, as for Gitea | the token's package write scope |
+| GitLab | `docker` job of `.gitlab-ci.yml`, release stage | `$CI_REGISTRY_IMAGE` | `$CI_REGISTRY_USER` and `$CI_REGISTRY_PASSWORD` (set by GitLab) | none to declare |
+| Jenkins | `Docker` stage of the `Jenkinsfile` | the `REGISTRY` environment value | the Secret text credential named by `GIT_CREDENTIALS_ID`, username `PROJECT_ORG` | the token's package write scope |
+
+Every publishing workflow also pushes the same tags to a third-party registry when `DOCKER_USERNAME` is set: host `DOCKER_REGISTRY` (default `docker.io`), namespace `DOCKER_ORG` falling back to `DOCKER_USERNAME`, and the secret `DOCKER_TOKEN`. On GitHub, Gitea and Forgejo the names are repository or organization variables plus the secret; on GitLab they are CI/CD variables; on Jenkins `DOCKER_USERNAME`, `DOCKER_REGISTRY` and `DOCKER_ORG` are environment values and the token is a Secret text credential whose ID in the credentials store is `DOCKER_TOKEN`, bound with `withCredentials` to the `DOCKER_TOKEN` variable. Without `DOCKER_USERNAME` these steps are skipped.
+
+The login chooses its token by server: `secrets.GITHUB_TOKEN` on `github.com` and `secrets.PKG_REGISTRY_TOKEN` everywhere else. There is no fallback between them: on Gitea or Forgejo a missing `PKG_REGISTRY_TOKEN` fails the login, and the job token is never sent in its place.
+
+On Jenkins the `Jenkinsfile` sets `GIT_CREDENTIALS_ID` in its `environment` block to the ID of a Secret text credential (`github-token`, `gitea-token`, `forgejo-token` or `gitlab-token`) holding a token with package write access. The `Docker` stage binds it with `withCredentials` and runs `docker login {registry host} -u ${PROJECT_ORG} --password-stdin`; the token alone authenticates, and the username is `PROJECT_ORG`.
+
+GitLab and Jenkins publish with `docker buildx build --platform linux/amd64,linux/arm64 --push` and the same tags. The GitHub, Gitea and Forgejo file is the same file:
+
+```yaml
+name: Docker
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+    tags:
+      - '[vV][0-9]*'
+      - '[0-9]*'
+      - '*-beta'
+  workflow_dispatch:
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - name: Set image name, tags and build info
+        run: |
+          case "$GITHUB_SERVER_URL" in
+            https://github.com) REGISTRY=ghcr.io ;;
+            *) REGISTRY="${GITHUB_SERVER_URL#*://}" ;;
+          esac
+          IMAGE="$REGISTRY/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          COMMIT_ID="$(git rev-parse --short=7 HEAD)"
+          VERSION="$COMMIT_ID"
+          TAGS="$IMAGE:$COMMIT_ID"
+          case "$GITHUB_REF" in
+            refs/tags/*-beta) VERSION="${GITHUB_REF#refs/tags/}"; VERSION="${VERSION#[vV]}"; TAGS="$TAGS,$IMAGE:beta" ;;
+            refs/tags/*) VERSION="${GITHUB_REF#refs/tags/}"; VERSION="${VERSION#[vV]}"; TAGS="$TAGS,$IMAGE:$VERSION,$IMAGE:latest,$IMAGE:$(date -u +%y%m)" ;;
+          esac
+          {
+            echo "REGISTRY=$REGISTRY"
+            echo "IMAGE=$IMAGE"
+            echo "COMMIT_ID=$COMMIT_ID"
+            echo "VERSION=$VERSION"
+            echo "TAGS=$TAGS"
+            BUILD_EPOCH="$(date -u +%s)"
+            echo "BUILD_EPOCH=$BUILD_EPOCH"
+            echo "BUILD_DATE=$(date -u -d "@$BUILD_EPOCH" +%Y-%m-%dT%H:%M:%SZ)"
+          } >> "$GITHUB_ENV"
+
+      - name: Log in to the registry
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.server_url != 'https://github.com' && vars.PKG_REGISTRY_USER || github.actor }}
+          password: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || secrets.PKG_REGISTRY_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ env.TAGS }}
+          build-args: |
+            VERSION=${{ env.VERSION }}
+            COMMIT_ID=${{ env.COMMIT_ID }}
+            BUILD_DATE=${{ env.BUILD_DATE }}
+            BUILD_EPOCH=${{ env.BUILD_EPOCH }}
+            PROJECT_ORG=${{ github.repository_owner }}
+            PROJECT_NAME=${{ github.event.repository.name }}
+          annotations: |
+            manifest:org.opencontainers.image.version=${{ env.VERSION }}
+            manifest:org.opencontainers.image.revision=${{ env.COMMIT_ID }}
+            manifest:org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            manifest:org.opencontainers.image.licenses=MIT
+
+      - name: Log in to third-party registry
+        if: vars.DOCKER_USERNAME != ''
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
+        with:
+          registry: ${{ vars.DOCKER_REGISTRY || 'docker.io' }}
+          username: ${{ vars.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+
+      - name: Copy to third-party registry
+        if: vars.DOCKER_USERNAME != ''
+        env:
+          TAGS: ${{ env.TAGS }}
+          THIRD_PARTY: ${{ vars.DOCKER_REGISTRY || 'docker.io' }}/${{ vars.DOCKER_ORG || vars.DOCKER_USERNAME }}
+        run: |
+          DEST="$(printf '%s' "$THIRD_PARTY/${GITHUB_REPOSITORY##*/}" | tr '[:upper:]' '[:lower:]')"
+          printf '%s\n' "$TAGS" | tr ',' '\n' | while IFS= read -r ref; do
+            [ -n "$ref" ] || continue
+            docker buildx imagetools create -t "$DEST:${ref##*:}" "$ref"
+          done
+
+      - name: Build and push devel
+        if: github.ref == 'refs/heads/main' && hashFiles('docker/Dockerfile.dev') != ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile.dev
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ env.IMAGE }}:devel
+          build-args: |
+            COMMIT_ID=${{ env.COMMIT_ID }}
+            BUILD_DATE=${{ env.BUILD_DATE }}
+            BUILD_EPOCH=${{ env.BUILD_EPOCH }}
+            PROJECT_ORG=${{ github.repository_owner }}
+            PROJECT_NAME=${{ github.event.repository.name }}
+
+      - name: Log in to third-party registry
+        if: (github.ref == 'refs/heads/main' && hashFiles('docker/Dockerfile.dev') != '') && vars.DOCKER_USERNAME != ''
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f  # v4.6.0
+        with:
+          registry: ${{ vars.DOCKER_REGISTRY || 'docker.io' }}
+          username: ${{ vars.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+
+      - name: Copy to third-party registry
+        if: (github.ref == 'refs/heads/main' && hashFiles('docker/Dockerfile.dev') != '') && vars.DOCKER_USERNAME != ''
+        env:
+          TAGS: ${{ env.IMAGE }}:devel
+          THIRD_PARTY: ${{ vars.DOCKER_REGISTRY || 'docker.io' }}/${{ vars.DOCKER_ORG || vars.DOCKER_USERNAME }}
+        run: |
+          DEST="$(printf '%s' "$THIRD_PARTY/${GITHUB_REPOSITORY##*/}" | tr '[:upper:]' '[:lower:]')"
+          printf '%s\n' "$TAGS" | tr ',' '\n' | while IFS= read -r ref; do
+            [ -n "$ref" ] || continue
+            docker buildx imagetools create -t "$DEST:${ref##*:}" "$ref"
+          done
+```
+
 ### Security Jobs in `ci.yml` Example (GitHub / Gitea / Forgejo)
 
-truffleHog is the mandatory secret scanner — **never** `gitleaks` (requires a commercial license for org repos). Trivy is the mandatory image scanner. Both pin to full commit SHAs. These jobs live in `ci.yml` and also run on the weekly schedule trigger.
+truffleHog is the mandatory secret scanner — **never** `gitleaks` for this repository scan (its action requires a commercial license for org repos); a feature that scans SUBMITTED source inside a build uses the scanner its SPEC.md pins, as a project component and never as this CI job. Trivy is the mandatory image scanner. Both pin to full commit SHAs. These jobs live in `ci.yml` and also run on the weekly schedule trigger.
 
 ```yaml
 name: CI
@@ -1822,6 +2275,7 @@ on:
   schedule:
     # weekly Monday 06:00 UTC
     - cron: '0 6 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -1832,38 +2286,36 @@ concurrency:
 
 jobs:
   secret-scan:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          # required: truffleHog needs full history
           fetch-depth: 0
-
-      # Empty base/head = full-history scan (schedule runs and new-branch pushes)
-      - name: Determine scan range
-        id: range
+      - name: Pick the scan scope
+        id: scope
         run: |
-          BASE=""; HEAD=""
-          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            BASE="${{ github.event.before }}"; HEAD="${{ github.sha }}"
-          elif [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE="${{ github.event.pull_request.base.sha }}"; HEAD="${{ github.event.pull_request.head.sha }}"
+          ZERO=0000000000000000000000000000000000000000
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "base=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_OUTPUT"
+            echo "head=${{ github.event.pull_request.head.sha }}" >> "$GITHUB_OUTPUT"
+            echo "results=verified,unknown" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.before }}" != "$ZERO" ]; then
+            echo "base=${{ github.event.before }}" >> "$GITHUB_OUTPUT"
+            echo "head=${{ github.event.after }}" >> "$GITHUB_OUTPUT"
+            echo "results=verified,unknown" >> "$GITHUB_OUTPUT"
+          else
+            echo "results=verified" >> "$GITHUB_OUTPUT"
           fi
-          echo "base=$BASE" >> "$GITHUB_OUTPUT"
-          echo "head=$HEAD" >> "$GITHUB_OUTPUT"
-
-      - name: TruffleHog secret scan
-        uses: trufflesecurity/trufflehog@27b0417c16317ca9a472a9a8092acce143b49c55  # v3.95.9
+      - uses: trufflesecurity/trufflehog@b2b0a92070f206ab7b5a1105d82a7f2f48d92341  # v3.99.0
         with:
-          # NEVER use default_branch — it resolves to HEAD post-push and skips the scan
-          base: ${{ steps.range.outputs.base }}
-          head: ${{ steps.range.outputs.head }}
-          extra_args: --results=verified,unknown
+          base: ${{ steps.scope.outputs.base }}
+          head: ${{ steps.scope.outputs.head }}
+          extra_args: --results=${{ steps.scope.outputs.results }} --exclude-paths=.github/trufflehog-exclude.txt
 
   workflow-policy:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Verify all third-party actions are pinned to a 40-char SHA
         run: |
           set -eo pipefail
@@ -1875,24 +2327,24 @@ jobs:
           fi
 
   vuln-scan:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # step-level gate: hashFiles() is not valid in a job-level if
       - name: cargo audit (inside casjaysdev/rust:latest)
         if: hashFiles('Cargo.lock') != ''
         run: |
           IMAGE="casjaysdev/rust:latest"
           docker run --rm -i \
-            --name "$(basename "$GITHUB_REPOSITORY")-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
+            --name "$(basename "$GITHUB_REPOSITORY")-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
             -v "$PWD":/work -w /work "$IMAGE" cargo audit
 
   image-scan:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # step-level gates: hashFiles() is not valid in a job-level if
-      - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5  # v4.1.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
         if: hashFiles('docker/Dockerfile') != ''
       - name: Build local image for scanning
         if: hashFiles('docker/Dockerfile') != ''
@@ -1913,17 +2365,44 @@ jobs:
 - Jenkins: `Security` stage uses `parallel {}`; truffleHog and Trivy each run via `docker.image(...).inside { ... }`.
 - All providers: same gates, same severities, same exit conditions — no weaker subset on any provider.
 
+### Secret Scan Job (truffleHog)
+
+**`secret-scan` in `ci.yml` is a host-runner job (no `container:`, no `needs`) that runs `trufflesecurity/trufflehog`, pinned by SHA like every action, with `fetch-depth: 0` so the whole history is available. What it scans, and what blocks, depends on the event:**
+
+| Event | Scope | Results that FAIL the job |
+|-------|-------|---------------------------|
+| Pull request | `base.sha` to `head.sha` | `verified` and `unknown` |
+| Push to an existing branch | `event.before` to `event.after` | `verified` and `unknown` |
+| New-branch push (`before` is all zeros), weekly schedule, manual run | The full history | `verified` only |
+
+| Rule | Detail |
+|------|--------|
+| **Flag** | `--results=verified,unknown` or `--results=verified`, always with `--exclude-paths=.github/trufflehog-exclude.txt`. The old `--only-verified` flag is not used. `unknown` means verification was attempted and could not complete; `unverified` (checked and found inactive) is reported and does not fail the job |
+| **Never `default_branch`** | `base` is never `repository.default_branch`: after a push it equals the pushed commit and truffleHog skips the scan ("BASE and HEAD commits are the same") |
+| **Documentation examples** | `AI.md`, `IDEA.md`, `README.md` and `docs/` never contain a credential-shaped string. Connection strings use `{user}:{password}` placeholders; a flagged example is rewritten, not allowlisted, because a copied spec file is read-only in the projects that receive it |
+| **Excluded paths** | `.github/trufflehog-exclude.txt` (the same path on every provider), passed as `--exclude-paths=.github/trufflehog-exclude.txt`. One regex per line, no comments (it is a data file). It lists ONLY files that are not production code: `^Cargo\.lock$` (dependency hashes), `(^|/)tests/fixtures/` (test fixtures) and `^AI\.md$` (the read-only copy of this specification, which carries example values; the template repository scans the original itself). Source, test code, docs, configuration and the exclude file itself are never listed. Adding a path needs a reason in the commit message. Everything else is handled by the placeholder rule or the allowlist below |
+| **Test fixtures** | Fixtures live ONLY in `tests/fixtures/` (the one directory the exclude file lists). Their values are obviously fake (`EXAMPLE`, `xxxx`, `{placeholder}`) and never a real credential, because that directory is not scanned. A test that needs a credential-shaped string builds it at run time in the test code, which IS scanned |
+| **Allowlist** | Only a reviewed true false positive in project code or a test fixture, with truffleHog's inline `trufflehog:ignore` comment on that line. There is no root config file for it |
+| **Other providers** | GitLab and Jenkins run the same contract in Docker: `trufflehog git file://. --since-commit HEAD~1 --results=verified,unknown --exclude-paths=.github/trufflehog-exclude.txt --fail` for a range, `trufflehog git file://. --results=verified --exclude-paths=.github/trufflehog-exclude.txt --fail` for the full history |
+
 ## Post-Push CI Verification
 
-`act --list` and a local `cargo test` pass only prove the workflow's syntax/job graph is valid and the code works in the local environment — they are not the real CI build. Every push (normal feature-branch push or an emergency direct push to the default branch) triggers a real CI run on the provider's infrastructure with real secrets, real matrix jobs, and the real `casjaysdev/rust:latest` toolchain image; any of those can fail even when every local check passed. Treating "local checks passed" as equivalent to "the build is green" is itself a bug.
+`act --list` and a local `cargo test` pass only prove the workflow's syntax/job graph is valid and the code works in the local environment — they are not the real CI build. Every push to `main` triggers a real CI run on the provider's infrastructure with real secrets, real matrix jobs, and the real `casjaysdev/rust:latest` toolchain image; any of those can fail even when every local check passed. Treating "local checks passed" as equivalent to "the build is green" is itself a bug.
 
 After every push, check the triggered run's status:
-- **GitHub**: `gh run list --branch {branch} --commit {sha} --limit 1` then `gh run watch {run-id}` (or `gh run view {run-id} --json status,conclusion`)
+- **GitHub**: `gh run list --branch {branch} --commit {sha} --limit 1` then `gh run watch {run-id} --interval 60 --exit-status` (or one `gh run view {run-id} --json status,conclusion`)
 - **GitLab**: `curl -qsSf -H "PRIVATE-TOKEN: $GITLAB_TOKEN" ".../repository/commits/{sha}/statuses"`
 - **Gitea / Forgejo**: `curl -qsSf -H "Authorization: token $TOKEN" ".../commits/{sha}/status"`
-- **Jenkins**: poll the job's `lastBuild/api/json` for `result`
+- **Jenkins**: read the job's `lastBuild/api/json` for `result` (no faster than every 60 seconds)
 
-Build failed → this is a bug, not a note for later; diagnose the root cause and fix it with a follow-up commit — never leave the default branch red. Build pending/running → the task is not done yet; wait and re-check. No CI config in the project → this step is a no-op.
+Build failed → this is a bug, not a note for later; diagnose the root cause and fix it with a follow-up commit — never leave the default branch red. Build pending/running → the task is not done yet; wait as "Waiting for CI" below says (never a tight polling loop). No CI config in the project → this step is a no-op.
+
+**Waiting for CI (rate-limit safe).** A run takes minutes to tens of minutes, and every status call counts against the provider's API limit (GitHub allows 5,000 authenticated requests an hour, and `gh run watch` polls every 3 seconds by default), so the wait is ONE bounded wait, never a loop of status calls:
+- **Find the run once:** `gh run list --branch {branch} --commit {sha} --limit 1`; the run normally appears within seconds, so retry that lookup at most 3 times, 15 seconds apart, and then stop and report "no run was triggered".
+- **Then one long wait, in the background:** `gh run watch {run-id} --interval 60 --exit-status` started as a tracked background task whose exit wakes the work (its exit code is the result), or, with no `gh`, one `curl` status call every 60 seconds or slower. Never `gh run view` or `curl` in a loop shorter than 60 seconds, never several waits for one push, and never a wait for a run that cannot exist (a `[skip ci]` commit, a documentation-only push, a project with no CI config).
+- **Budget:** at most about 30 status calls for one run. If the run is still going after the budget, report it as running with its URL and stop; do not keep polling.
+- **Rate limit hit:** a `403` or `429` (or `gh api rate_limit` showing `remaining` near 0) ends the wait immediately: report the reset time and do not retry before it. Several repositories pushed in one task are checked one after another, once each, and only the latest push of a repository is checked.
+- **Result:** one final `gh run view {run-id} --json status,conclusion,url` after the watch returns (or the last status call); a failure is then diagnosed from that run's failed-job log, fetched once.
 
 ## Suggested CI Steps
 
@@ -1962,23 +2441,24 @@ mkdir -p binaries
 BUILD_EPOCH="$(date -u +%s)"
 
 # Run gates inside the image (casjaysdev/rust:latest — all tools pre-installed)
-docker run --rm --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" cargo fmt --check
-docker run --rm --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" cargo clippy -- -D warnings
-docker run --rm --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" cargo test --workspace --all-features
-docker run --rm --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" cargo doc --workspace --no-deps
+docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" cargo fmt --check
+docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" cargo clippy -- -D warnings
+docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" cargo test --workspace --all-features
+docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" cargo doc --workspace --no-deps
 
 # License + advisory enforcement (PART 11 → "License Compliance")
-docker run --rm --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
+docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
   cargo deny check licenses advisories bans sources
 
 # Attribution-drift check: regenerate the GENERATED region and compare to committed.
 # The `>` redirection runs on the host shell, capturing the container's stdout
 # into a host-side file (the cwd is bind-mounted at /work, so this is intentional).
-docker run --rm --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
+docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
   cargo about generate about.hbs > LICENSE.generated.md
 sed -n '/<!-- GENERATED:/,$p' LICENSE.md > LICENSE.committed-generated.md
 diff LICENSE.committed-generated.md LICENSE.generated.md
 
+# VERSION comes from the CI version rule (release = pushed tag with a leading v or V stripped); never from release.txt
 # Build statically linked release binaries (one per supported target).
 # `cargo --target` keeps the full Rust target triple. The published artifact
 # is renamed to {project_name}-{platform}-{arch}{.ext} with -musl / vendor / ABI
@@ -1987,10 +2467,11 @@ for TARGET in x86_64-unknown-linux-musl aarch64-unknown-linux-musl \
               x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm \
               x86_64-apple-darwin aarch64-apple-darwin; do
   docker run --rm \
-    --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
+    --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+    -e VERSION="$VERSION" \
     -e BUILD_EPOCH="$BUILD_EPOCH" \
     -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
-    cargo build --release --target "$TARGET"
+    cargo --config .cargo/release-paths.toml build --release --target "$TARGET"
 
   # Map triple → artifact name: x86_64-unknown-linux-musl → linux-amd64
   case "$TARGET" in
@@ -2016,15 +2497,15 @@ for TARGET in x86_64-unknown-linux-musl aarch64-unknown-linux-musl \
   #   Windows GNU    → dumpbin /dependents (expect no MinGW runtime DLLs; image has no MSVC toolchain)
   case "$TARGET" in
     *-unknown-linux-musl)
-      docker run --rm --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
+      docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
         sh -c "ldd target/$TARGET/release/{project_name} 2>&1 | grep -qE 'not a dynamic executable|statically linked'"
       ;;
     *-apple-darwin)
-      docker run --rm --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
+      docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
         sh -c "otool -L target/$TARGET/release/{project_name}"
       ;;
     *-pc-windows-*)
-      docker run --rm --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
+      docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
         sh -c "dumpbin /dependents target/$TARGET/release/{project_name}.exe"
       ;;
   esac
@@ -2033,7 +2514,7 @@ done
 # Generate the SBOM (CycloneDX) — published alongside the release artifacts.
 # `cargo cyclonedx --format json` writes `bom.json` next to Cargo.toml; rename
 # into binaries/ for inclusion in the release.
-docker run --rm --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
+docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
   cargo cyclonedx --format json
 cp bom.json "binaries/{project_name}-bom.json"
 
@@ -2061,6 +2542,17 @@ echo "::error file=.github/workflows/release.yml,line=12::message tied to a sour
 
 Always write messages so a developer reading only the step name + message understands what failed and what to do next.
 
+**Generated-text guard.** A workflow that builds its own notes or description file checks it before publishing, so an unexpanded variable can never reach a release:
+
+```yaml
+- name: Guard generated text
+  run: |
+    if grep -nE '\$\{|\{\{|\{(project_name|project_org|version)\}' RELEASE_NOTES.md; then
+      echo "::error::RELEASE_NOTES.md still contains an unexpanded variable or placeholder. Build it with an unquoted heredoc or printf so shell variables expand."
+      exit 1
+    fi
+```
+
 ## Release Pre-flight Validation
 
 The GitHub Releases API returns HTTP 422 `"tag_name is not a valid tag"` when the tag does not exist at API call time or is malformed. The correct fix is for the **release job to own the tag** — delete it if it exists, then recreate it at the current HEAD. This ensures the tag always exists and points to the right commit, and makes the workflow idempotent.
@@ -2068,7 +2560,7 @@ The GitHub Releases API returns HTTP 422 `"tag_name is not a valid tag"` when th
 The `release` job already has `contents: write` to push assets — this covers tag push as well.
 
 ```yaml
-- uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
   with:
     # required: full history needed to inspect and push tags
     fetch-depth: 0
@@ -2077,10 +2569,14 @@ The `release` job already has `contents: write` to push assets — this covers t
   run: |
     ref="${{ github.ref }}"
     if [[ "$ref" != refs/tags/* ]]; then
-      echo "::error::release.yml triggered on non-tag ref '$ref'. Releases require a tag push (refs/tags/v...)."
+      echo "::error::release.yml triggered on non-tag ref '$ref'. Releases require a tag push (refs/tags/{tag})."
       exit 1
     fi
     tag="${ref#refs/tags/}"
+    if ! [[ "$tag" =~ ^[vV]?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      echo "::error::Tag '$tag' is not a stable release tag (MAJOR.MINOR.PATCH, optional leading v or V)."
+      exit 1
+    fi
     if printf '%s' "$tag" | grep -qP '[[:space:][:cntrl:]]'; then
       echo "::error::Tag '$tag' contains whitespace or control characters and is not a valid GitHub tag name."
       exit 1
@@ -2097,7 +2593,7 @@ The `release` job already has `contents: write` to push assets — this covers t
 
 Tagged/manual releases should publish:
 - binaries/packages
-- aggregate `sha256.txt` and `sha512.txt` checksum files covering every asset
+- aggregate `sha256.txt` and `sha512.txt` manifests covering every other published asset; neither manifest is included in either list
 - release notes
 - SBOM (`CycloneDX` from `cargo-cyclonedx`; `SPDX JSON` is acceptable if a project chooses that format instead) — always
 - provenance / attestation — when the release platform supports it
@@ -2150,7 +2646,7 @@ Never use a GitHub Actions badge for a GitLab or Gitea project — the CI badge 
 [![Build](https://jenkins.example.com/buildStatus/icon?job={project_org}/{project_name})](https://jenkins.example.com/job/{project_org}/job/{project_name}/)
 ```
 
-**Release/License/Docs badges also adapt to platform:**
+**Release/License/Docs badges also adapt to platform (the Docs row links to the docs host when one answers, else to the repository's `docs/`, see the docs-badge rule below):**
 
 ```markdown
 # GitHub
@@ -2184,14 +2680,15 @@ Never use a GitHub Actions badge for a GitLab or Gitea project — the CI badge 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.md)
 ```
 
-**Docs badge — only add when documentation is actually deployed:**
+**Docs badge — Read the Docs when it answers, else the repository's `docs/`:**
 
 | Docs Platform | Badge |
 |---------------|-------|
 | ReadTheDocs | `[![Docs](https://readthedocs.org/projects/{project_org}-{project_name}/badge/?version=latest)](https://{project_org}-{project_name}.readthedocs.io)` |
 | GitHub Pages | `[![Docs](https://img.shields.io/badge/docs-GitHub%20Pages-blue)](https://{project_org}.github.io/{project_name})` |
 | Self-hosted | `[![Docs](https://img.shields.io/badge/docs-online-blue)]({docs_url})` |
-| None | **Do not add docs badge** |
+| Repository | `[![Docs](https://img.shields.io/badge/docs-repository-blue)]({repo_url}/tree/{default_branch}/docs)` (the provider's own tree URL form) |
+| None | **Do not add docs badge** (private repository and no docs host) |
 
 ## LICENSE.md Requirements
 
@@ -2199,11 +2696,26 @@ Never use a GitHub Actions badge for a GitLab or Gitea project — the CI badge 
 
 1. **Project license text** — verbatim copy of the MIT license (or whatever IDEA.md declares), with the project's copyright line
 2. **Third-party dependency attributions** — for every direct and transitive crate in `Cargo.lock` whose license requires attribution (MIT, BSD-2/3-Clause, Apache-2.0, ISC, MPL-2.0, Zlib, BSL-1.0, OpenSSL, Unicode-DFS-2016, etc. — i.e., everything except true public domain). Public-domain / CC0-1.0 crates SHOULD still be listed for transparency
-3. **Verbatim NOTICE / COPYING / LICENSE preservation** — preserve upstream notice files verbatim whenever the upstream license requires it. Two common triggers: (a) crates that vendor C code (e.g., `ring`, `rusqlite` with `bundled`) — preserve the upstream C project's NOTICE / COPYING / LICENSE alongside the crate's own license; (b) Apache-2.0 dependencies that ship a NOTICE file — preserve verbatim
+3. **Verbatim NOTICE / COPYING / LICENSE preservation** — preserve upstream notice files verbatim whenever the upstream license requires it. Two common triggers: (a) crates that vendor C code (e.g., `aws-lc-rs`, `rusqlite` with `bundled`) — preserve the upstream C project's NOTICE / COPYING / LICENSE alongside the crate's own license; (b) Apache-2.0 dependencies that ship a NOTICE file — preserve verbatim
 4. **Embedded asset notices** — fonts, icons, theme data, sample data, locale catalogs etc. that are embedded in the binary; each shipped asset's license/attribution as required by its source
 5. **Generation banner** — a header comment recording which tool generated the third-party section and from which `Cargo.lock` revision, so reviewers can tell at a glance whether the file is current
 
 **Rule:** `LICENSE.md` is generated, not hand-written, for the third-party section (see "License Compliance" below). The project license text and upstream NOTICE preservation pieces are hand-written and MUST be merged with the generated section, not overwritten by it.
+
+## Embedded Datasets and Content (Provenance Before Embedding)
+
+**Any third-party dataset or content a project embeds or ships (word lists, quote or joke collections, place and postal data, images, fonts, icons, translations, GeoIP-style databases) needs documented provenance BEFORE it is embedded.**
+
+| Required | Rule |
+|----------|------|
+| **Source and item-level license** | Record origin, author or publisher, version, license identifier and text/reference, retrieval date, and modifications for each independently licensed item (including each page in a multi-source corpus) |
+| **Terms** | Verify the license permits this exact copying, modification, packaging, and redistribution. Independent content may keep its own license when distributed separately; attribution alone does not grant permission |
+| **Attribution** | The notice the terms require (author, license, link, changes made) |
+| **Record** | In the project's third-party notices (`LICENSE.md`, "Third-Party Licenses") and on the attribution surface (`/server/about`, or the README when the project has no web page) |
+| **Per-record provenance** | When records come from several sources, every record or file carries a `source` key that names its entry in the third-party notices |
+| **Unknown or unusable terms** | Content with no stated license, a license that forbids redistribution, a site that forbids scraping, or an unknown origin is NOT embedded. The project asks the user instead of guessing |
+| **Generated content** | It counts as the project's own only when the user says so, and is never presented with an invented source |
+| **Project translations** | Strings translated for the project under the localization rule (by the AI or a human translator, I18N & A11Y → "Translating") are the project's own work and need no source record; a human translator's pull request is under the project license. A translation copied from another project, a service or a third-party catalogue is third-party content and follows every row above |
 
 ## License Compliance
 
@@ -2230,26 +2742,44 @@ All three tools run inside `casjaysdev/rust:latest` — `rustfmt`, `clippy`, `ca
 | `MPL-2.0` | File-level copyleft only — compatible with static linking into MIT binaries |
 | `Zlib`, `BSL-1.0`, `Unicode-DFS-2016`, `Unicode-3.0` | Permissive |
 | `CC0-1.0`, `Unlicense` | Public-domain equivalents |
-| `OpenSSL` | For `ring` and similar |
+| `OpenSSL` | For `aws-lc-rs` and similar |
+| `CDLA-Permissive-2.0` | Only for `webpki-roots` (the root certificate data `reqwest` embeds), as a per-crate exception, never a blanket allow; `LICENSE.md` carries the full agreement text ("Root Certificate Data") |
 
 Compound SPDX expressions like `MIT OR Apache-2.0` (the most common dual-license pattern in the Rust ecosystem) are accepted automatically: `cargo-deny` satisfies the allowlist if **any** alternative in the expression is allowed. No special handling required in `deny.toml`.
+
+### Root Certificate Data
+
+`webpki-roots` is data under `CDLA-Permissive-2.0`, not code. The license asks one thing of whoever shares the data: make the text of the agreement available with it. So `LICENSE.md` lists the crate and carries the full agreement text, and both license tools get a scoped exception:
+
+```toml
+# deny.toml
+[licenses]
+exceptions = [{ crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] }]
+
+# about.toml
+[webpki-roots]
+accepted = ["CDLA-Permissive-2.0"]
+```
 
 ### License Denylist (default — deny without IDEA.md exception)
 
 | Denied | Reason |
 |--------|--------|
-| `GPL-2.0-*`, `GPL-3.0-*` | Strong copyleft; static linking forces the entire distributed binary to GPL, silently relicensing it away from MIT |
-| `AGPL-1.0-*`, `AGPL-3.0-*` | Strong copyleft + network-use clause; even non-distributed deployments incur source-release obligations |
-| `LGPL-2.0-*`, `LGPL-2.1-*`, `LGPL-3.0-*` | LGPL §6 under static linking requires shipping object files / a written relink offer alongside the binary, breaking the single-binary deliverable |
-| `SSPL-1.0` | Service-source copyleft; treated like AGPL for our purposes |
-| `Commons-Clause`, `BUSL-*`, `Elastic-2.0`, `Confluent-Community-*` | Source-available with commercial-use restrictions; not OSI-approved; incompatible with the "Free & open source" rule (PART 0 → "Licensing & Features") |
+| `GPL-2.0-*`, `GPL-3.0-*` | Strong copyleft may require a combined work to be distributed under GPL with corresponding source and required notices. Whether code forms a combined work depends on the facts and license; do not treat all bundled independent content as linked code |
+| `AGPL-1.0-*`, `AGPL-3.0-*` | For a covered modified or combined program, AGPL may require source access for users interacting with it over a network. It does not make every network service or independent bundled work subject to AGPL |
+| `LGPL-2.0-*`, `LGPL-2.1-*`, `LGPL-3.0-*` | LGPL can permit use with an independently licensed application when its conditions are met. Static linking generally requires a relinkable form of the application; dynamic linking and modifications have their own notice, source, and replacement conditions |
+| `SSPL-1.0` | Source-available terms impose service-related obligations; review its exact terms and do not treat it as an OSI-approved open-source license |
+| `Commons-Clause`, `BUSL-*`, `Elastic-2.0`, `Confluent-Community-*` | Source-available terms may restrict commercial use or distribution; not OSI-approved and incompatible with the "Free & open source" rule (PART 0 → "Licensing & Features") |
+| Unknown or unclassified license | Permission and conditions cannot be determined from attribution. Identify the actual license from an authoritative source or obtain written permission before use; never guess or override an unknown license without evidence |
+
+This denylist is the default gate for code dependencies. It does not automatically prohibit a separable manual, dataset, font, image, or other independent work distributed alongside the application under its own license. Record item-level provenance and license, preserve required notices, and verify that the license permits the actual copy, modifications, format, and distribution. If the work is adapted into or combined with project code, assess the resulting work under the applicable licenses before inclusion.
 
 ### IDEA.md Exception Path
 
 A project MAY use a denylisted crate only if **all** of:
 
 1. `IDEA.md` adds (or extends) the `**License exceptions:**` block under `## Business logic`, naming the crate, the upstream license, and the rationale (IDEA.md keeps exactly three top-level sections — this is a block, never a new `##` section)
-2. The exception explicitly accepts the consequence — e.g., "this binary is distributed under GPL-3.0; the project's MIT claim applies only to the source we author, not the published binary" — and `IDEA.md ## Project variables` adds (or updates) the variable `distribution_license` accordingly. `distribution_license` is an exception-only variable: it is not part of the required-keys list (see "IDEA.md Required Layout" → Project variables rules) and is present only in projects that have taken a license exception
+2. Record the actual licensing outcome. If the integration requires the combined application to be distributed under a copyleft license, `IDEA.md ## Project variables` adds or updates `distribution_license` and the release materials state that license. If the license permits the application code to remain MIT while the library or content stays separately licensed, record the separate terms and meet all relinking, replacement, source, notice, and other applicable conditions; do not claim the third-party work is MIT. `distribution_license` is needed only when the application distribution license changes.
 3. README, `LICENSE.md`, and any user-visible "About" surface are updated to reflect the actual distribution license, not just the source license
 4. `deny.toml` is updated with a scoped allow entry for the specific crate + version, not a blanket category unblock
 
@@ -2296,14 +2826,14 @@ The `license` field uses an SPDX expression. Do not set `license-file`; `LICENSE
 (verbatim NOTICE / COPYING from any vendored C dependency)
 
 <!-- GENERATED: third-party crate attributions -->
-<!-- Generated by cargo-about from Cargo.lock @ <commit> on <date> — do not edit by hand -->
+<!-- Generated by cargo-about from Cargo.lock — do not edit by hand -->
 
 # Third-Party Crate Attributions
 
 (cargo-about output here)
 ```
 
-The generated region is regenerated on every dependency change. The hand-written region is preserved across regenerations.
+The generated region is regenerated on every dependency change. The hand-written region is preserved across regenerations. The header line names the lock file and nothing else that varies: it carries no commit hash (a commit cannot contain its own hash) and no date, so a regeneration without a dependency change is byte-identical and the drift check compares the whole region. The tool writes the header itself (`about.hbs` emits it as its first line).
 
 ### User-Visible Attribution Surface
 
@@ -2340,8 +2870,9 @@ Drift between `Cargo.lock` and the generated section of `LICENSE.md` is a CI fai
 - [ ] `project_name`, `project_org`, `internal_name`, and `internal_org` exist
 - [ ] If a pre-existing `CLAUDE.md` or `.claude/CLAUDE.md` existed, project-specific content was migrated into IDEA.md
 - [ ] `CLAUDE.md` / `.claude/CLAUDE.md` are short loaders, not duplicate specs
+- [ ] `AGENTS.md` exists at project root as an exact copy of `CLAUDE.md` (real file, not a symlink)
 - [ ] `.claude/memory/` directory exists (with an empty `MEMORY.md` index if no entries yet) and is committed, not gitignored
-- [ ] `release.txt` exists if the project is using explicit release versioning
+- [ ] `release.txt` is read only by the Makefile for local builds
 - [ ] `site.txt` exists only if there is a real official site URL
 - [ ] `docker/Dockerfile` (always, when project ships a container), `docker/Dockerfile.dev` (project-specific — when a debug-mode image is shipped), `docker/docker-compose.yml`, `docker/docker-compose.dev.yml`, `docker/docker-compose.test.yml`, and `docker/rootfs/usr/local/bin/entrypoint.sh` exist as needed; `Dockerfile` is the runtime image
 - [ ] `.dockerignore` exists at project root with Rust-specific entries (`target/`, plus the standard exclusions from `dockerfile_conventions.md` → ".dockerignore")
@@ -2349,11 +2880,11 @@ Drift between `Cargo.lock` and the generated section of `LICENSE.md` is a CI fai
 - [ ] If IDEA.md documents a `*-sys` exception requiring system dev libs at build time, only the minimum set needed by that crate is added to the image — by default the image carries no GUI-stack C dev libs (PART 0 → "Rust-Only Application")
 - [ ] X11 forwarding sample command is documented and works against a real Xorg/XWayland session
 - [ ] Wayland forwarding sample command is documented and works against a real Wayland compositor
-- [ ] `rust-toolchain.toml` pins the toolchain; `.cargo/config.toml` pins static-link rustflags
+- [ ] `rust-toolchain.toml` pins the toolchain; `.cargo/release-paths.toml` remaps paths and sets the static-link rustflags of the four statically linked targets for release builds; no `.cargo/config.toml` sets `+crt-static`
 - [ ] `Cargo.toml` release profile uses `opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`, `panic = "abort"`
 - [ ] Repo has `assets/` (build-time source) and a Rust embedding module (`include_bytes!` / `rust-embed`) wiring it into the binary
 - [ ] No source files in any language other than Rust contribute to the binary (small Docker shell helpers excepted)
-- [ ] `Makefile` exists with at minimum `build`, `test`, `dev`, `clean` targets
+- [ ] `Makefile` exists with exactly the targets `build`, `release`, `docker`, `test`, `clean`, `help`
 - [ ] `deny.toml` exists at project root with the spec's default allowlist / denylist (PART 11 → "License Compliance")
 - [ ] `about.toml` and `about.hbs` exist at project root and `cargo-about` produces the third-party attribution section
 - [ ] `cargo-deny`, `cargo-about`, and `cargo-cyclonedx` are pre-installed in the Docker image
@@ -2370,12 +2901,14 @@ Drift between `Cargo.lock` and the generated section of `LICENSE.md` is a CI fai
 - [ ] Display I/O has no **link-time** C dependency: X11 via `x11rb` (pure Rust) or `x11-dl` (dlopen); Wayland via `wayland-client` / `wayland-rs` with the `dlopen` feature
 - [ ] TUI is avoided for `TERM=dumb`, non-TTY, and plain-output contexts
 - [ ] CLI works for non-interactive/scripted use
+- [ ] `--shell completions` and `--shell init` work in every supported shell (CLI surface), and completion works in any position and order
 - [ ] Privilege escalation is optional and explicit-request only
 - [ ] Config/data/cache/log paths use per-user defaults unless system scope was explicitly requested
+- [ ] One stable temp root is `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/`; build, test, and CI reuse the canonical Rust caches, and run-specific children are removed after use
 - [ ] All assets (fonts, icons, themes, default config, schemas, locales) are embedded at compile time
 - [ ] Dependencies are pure Rust where a viable pure-Rust crate exists (PART 5 → "Pure-Rust Library Stack"); each `*-sys` crate is justified in IDEA.md and statically linked
 - [ ] `cargo tree` was reviewed — no surprise transitive `*-sys` dependencies
-- [ ] No GPL / AGPL / LGPL / SSPL / BUSL / source-available dep was added without an IDEA.md `**License exceptions:**` entry and an updated `distribution_license` (PART 11 → "License Compliance")
+- [ ] Every copyleft or source-available code dependency has the required license review and scoped exception; `distribution_license` reflects the actual application distribution license only when that license changes (PART 11 → "License Compliance")
 - [ ] User-visible licenses surface exists: CLI `--licenses`, TUI "Licenses" entry, GUI "About → Open Source Licenses" — all reading the same embedded `LICENSE.md`
 - [ ] App runs end-to-end from the binary alone on an air-gapped machine — no first-run downloads
 - [ ] No plugin or runtime extension loading from disk unless IDEA.md defines a hardened plugin contract
@@ -2389,11 +2922,17 @@ Drift between `Cargo.lock` and the generated section of `LICENSE.md` is a CI fai
 
 All gates run inside the project Docker image — never on the host.
 
-**Commit-time lint gate:** running `cargo clippy` directly satisfies the quality bar
-shown here, but does NOT satisfy `gitcommit`'s pre-commit lint gate —
-`lint-agent-mark.sh` only records the gate as passed when the `rust-lint` agent
-itself reports a clean result. Invoke the `rust-lint` agent before running
-`gitcommit`; a raw `cargo clippy` invocation leaves the commit permanently blocked.
+**Commit-time lint gate:** the primary session runs the linter, through the project's configured gate runner if it has one:
+
+```bash
+docker run --rm \
+    --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+    -v "$PWD":/work -w /work casjaysdev/rust:latest \
+    cargo clippy --workspace --all-targets --all-features -- -D warnings
+```
+
+Do not delegate this gate: lint-agent reports do not count. Fix every finding and
+rerun the lint gate until it passes.
 
 - [ ] `cargo fmt --all --check` (Docker-wrapped)
 - [ ] `cargo clippy --workspace --all-targets --all-features -- -D warnings` (Docker-wrapped)
@@ -2408,20 +2947,21 @@ itself reports a clean result. Invoke the `rust-lint` agent before running
 
 - [ ] No hidden telemetry
 - [ ] No secrets in logs
+- [ ] `.github/trufflehog-exclude.txt` exists and lists only `AI.md`, `Cargo.lock` and the fixtures directory `tests/fixtures/` (plus any other non-production file, with a reason in its commit)
 - [ ] No automatic privilege escalation
 - [ ] No unsafe downloaded-code execution
 - [ ] Dependency/license/security checks remain enabled
 
 ## Release Checklist
 
-- [ ] Version comes from `release.txt` when present
+- [ ] CI version comes from the pushed tag (a leading `v` or `V` stripped); only the Makefile reads `release.txt`
 - [ ] Official site comes from `site.txt` when present
 - [ ] Release notes match actual changes
-- [ ] Aggregate `sha256.txt` and `sha512.txt` checksum files covering every artifact are published as release assets
+- [ ] Aggregate `sha256.txt` and `sha512.txt` manifests are published as release assets, covering every other artifact and excluding both manifests from their lists
 - [ ] Each release artifact is a single statically linked binary — no companion `.so` / `.dylib` / `.dll` / asset bundle
 - [ ] Static-linkage check (`ldd` / `otool -L` / `dumpbin /dependents`) was run and recorded for every published target
 - [ ] `LICENSE.md` regenerated and committed if `Cargo.lock` changed; CI license-drift check is green
-- [ ] Distributed binary's actual license matches what README and "About" claim (no silent GPL/LGPL relicensing via a transitive crate)
+- [ ] Release materials accurately identify the project license and separately licensed components; required copyleft, source, relinking, replacement, and notice obligations are met
 - [ ] Artifact filenames follow `{project_name}-{platform}-{arch}{.ext}` with `-musl`/vendor/ABI tokens stripped
 - [ ] Artifacts cover the supported target matrix declared in IDEA.md (defaults: `{project_name}-linux-{amd64,arm64}`, `{project_name}-windows-{amd64,arm64}.exe`, `{project_name}-darwin-{amd64,arm64}`)
 - [ ] SBOM generated via `cargo-cyclonedx` and published with the release; provenance/attestation included when the platform supports it
@@ -2437,7 +2977,7 @@ itself reports a clean result. Invoke the `rust-lint` agent before running
 - a proposed dependency would force a non-Rust source file into the build, dynamic linking into the release binary, or a runtime asset alongside the binary
 - a feature request implies shipping multiple files, an installer-only flow, or a first-run download
 - a proposed GUI toolkit only supports X11 or only supports Wayland — not both
-- a proposed dependency is GPL / AGPL / LGPL / SSPL / BUSL / source-available — flag the license-relicensing implication before adding (PART 11 → "License Compliance")
+- a proposed copyleft or source-available code dependency — review its exact integration and obligations before adding it; independently bundled content follows the item-level provenance and license rules (PART 11 → "License Compliance")
 
 ## Success Criteria
 
@@ -2472,7 +3012,7 @@ Every IDEA.md has exactly three top-level sections, in this order:
 2. `## Project variables` — `key: value` lines that provide the canonical values AI.md resolves for `project_name`, `project_org`, `internal_name`, `internal_org`, etc.
 3. `## Business logic` — features, data models, user flows, trust boundaries, abuse cases, platform constraints, security assumptions (WHAT, not HOW)
 
-See "IDEA.md Required Layout" at the top of this file for the authoritative rules: variable-key naming, the immutable `internal_name` / `internal_org` rule, the missing-value setup flow, and the migration procedure for legacy `CLAUDE.md` files.
+See "IDEA.md Required Layout" at the top of this file for the authoritative rules: variable-key naming, the stable `internal_name` / `internal_org` rule, the missing-value setup flow, and the migration procedure for legacy `CLAUDE.md` files.
 
 ---
 
@@ -2488,13 +3028,13 @@ solves. Free-form prose, 1–3 paragraphs.}
 
 project_name:     {project_name}
 project_org:      {project_org}
-# FROZEN — equals project_name on first install, never changes
+# STABLE — equals project_name on first install; change only on an explicit rename or fork reset
 internal_name:    {project_name}
-# FROZEN — equals project_org on first install, never changes
+# STABLE — equals project_org on first install; change only on an explicit rename or fork reset
 internal_org:     {project_org}
 app_name:         {App Display Name}
 crate_name:       {project_name}
-official_site:    {full URL with scheme, e.g., https://example.com — or empty}
+official_site:    {full URL with scheme as the user gave it — or empty (the default; never invented)}
 maintainer_name:  {Maintainer Name — defaults to {project_org} if unset}
 maintainer_email: {maintainer@example.com — or empty; used only if set}
 
@@ -2546,7 +3086,7 @@ maintainer_email: {maintainer@example.com — or empty; used only if set}
 - No implementation details — describe behavior, not algorithms or libraries. AI.md PARTs 0–11 define HOW; PART 12 verifies compliance.
 - This specification targets GUI / TUI / CLI applications (PART 0 → "One Coherent Product").
 - Cross-reference AI.md PARTs by number for any pattern that already exists there (Docker → PART 5, security → PART 9, license exceptions → PART 11, etc.).
-- `internal_name` and `internal_org` are immutable after first set (see "IDEA.md Required Layout" → Project variables rules).
+- `internal_name` and `internal_org` are stable after first set and reset only on an explicit rename or at a fork's first setup (see "IDEA.md Required Layout" → Project variables rules).
 
 ---
 
@@ -2841,7 +3381,7 @@ Example:
 
 Signal handling uses `tokio::signal` (async runtimes) or `signal-hook` (sync daemons).
 
-**`--config-test` (`-t`) is REQUIRED:** parse and validate the full config, print errors to stderr, exit 0 (valid) or 1 (invalid) — mirrors `nginx -t`. It never touches sockets or running state.
+**`--config-test` (`-t`) is REQUIRED:** parse and validate the full config, print errors to stderr, exit 0 (valid) or 78 (invalid, `EX_CONFIG`) — mirrors `nginx -t`. It never touches sockets or running state.
 
 ## Sockets, Ports & Privileges
 
@@ -2868,7 +3408,7 @@ daemon:
 | Rule | Detail |
 |------|--------|
 | **Disabled = no HTTP listener** | When `sidecar.enabled: false` (default), the daemon opens no HTTP socket at all |
-| **Same contract as the server specs** | When enabled, the sidecar serves `/server/healthz` and `/server/metrics[/{service}]` with the exact same JSON shape, status semantics, and per-service bearer-token auth defined by the API/SERVER specifications |
+| **Same contract as the server specs** | When enabled, the sidecar serves `/server/healthz` and `/server/metrics/{service}` for `prometheus`, `grafana`, and `loki` with the exact JSON shapes, status semantics, and per-service bearer-token auth defined by the API/SERVER specifications. The Loki route returns only local sink delivery status and never proxies Loki queries or log pushes |
 | **Loopback bind** | `127.0.0.1` by default; binding a non-loopback address requires explicit config |
 | **Never on protocol sockets** | Health/metrics never ride the protocol listeners — even when the daemon's protocol is HTTP itself, the sidecar is a separate listener |
 
@@ -2894,6 +3434,6 @@ daemon:
 - [ ] `--config-test` validates the config and exits 0/1
 - [ ] Privileged ports use bind-then-drop; the daemon never runs steady-state as root
 - [ ] IPv4+IPv6 listeners with IANA defaults, all configurable
-- [ ] Sidecar is OFF by default; when enabled it binds loopback and matches the server specs' healthz/metrics contract
+- [ ] Sidecar is OFF by default; when enabled it binds loopback and matches the server specs' healthz and `prometheus`, `grafana`, and `loki` metrics contracts
 - [ ] Transaction logs use the protocol's standard format; console is silent in normal operation
 - [ ] Interop smoke tests pass against real clients in Docker
