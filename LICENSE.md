@@ -841,6 +841,7 @@ limitations under the License.
 
 ### Apache License 2.0
 
+- aws-lc-sys 0.48.0
 - ryu 1.0.23
 
 ```
@@ -981,6 +982,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ### BSD 3-Clause &quot;New&quot; or &quot;Revised&quot; License
 
 - alloc-stdlib 0.2.4
+- aws-lc-sys 0.48.0
 
 ```
 Copyright (c) &lt;year&gt; &lt;owner&gt;. 
@@ -999,7 +1001,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS &quot;AS IS&
 
 ### Community Data License Agreement Permissive 2.0
 
-- webpki-roots 1.0.9
+- webpki-roots 1.0.12
 
 ```
 # Community Data License Agreement - Permissive - Version 2.0
@@ -1150,6 +1152,7 @@ pub fn eddsa_digest(signature_r: &amp;[u8], public_key: &amp;[u8], msg: &amp;[u8
 
 ### ISC License
 
+- untrusted 0.7.1
 - untrusted 0.9.0
 
 ```
@@ -1211,6 +1214,41 @@ impl N0 {
         }
     }
 }
+
+```
+
+### ISC License
+
+- ring 0.17.14
+
+```
+// Copyright 2015-2024 Brian Smith.
+//
+// Permission to use, copy, modify, and/or distribute this software for any
+// purpose with or without fee is hereby granted, provided that the above
+// copyright notice and this permission notice appear in all copies.
+//
+// THE SOFTWARE IS PROVIDED &quot;AS IS&quot; AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+// WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+// MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+// SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+// WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
+// OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+// CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+#[cfg(target_pointer_width &#x3D; &quot;64&quot;)]
+type CompilerWord &#x3D; u64;
+
+#[cfg(target_pointer_width &#x3D; &quot;32&quot;)]
+type CompilerWord &#x3D; u32;
+
+/// A native word that isn&#x27;t secret.
+///
+/// &#x60;LeakyWord&#x60; supports &#x60;as&#x60; conversions to/from native types.
+///
+/// XXX: This isn&#x27;t the native word size on targets where a pointer isn&#x27;t the
+/// same size as a native word. TODO: Fix this.
+pub(crate) type LeakyWord &#x3D; CompilerWord;
 
 ```
 
@@ -1334,6 +1372,46 @@ impl From&lt;KeyRejected&gt; for Unspecified {
 // OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 // CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
+#[cfg(target_arch &#x3D; &quot;x86&quot;)]
+pub fn shift_full_blocks&lt;const BLOCK_LEN: usize&gt;(
+    in_out: super::overlapping::Overlapping&lt;&#x27;_, u8&gt;,
+    mut transform: impl FnMut(&amp;[u8; BLOCK_LEN]) -&gt; [u8; BLOCK_LEN],
+) {
+    let (in_out, src) &#x3D; in_out.into_slice_src_mut();
+    let in_out_len &#x3D; in_out[src.clone()].len();
+
+    for i in (0..in_out_len).step_by(BLOCK_LEN) {
+        let block &#x3D; {
+            let input &#x3D;
+                &lt;&amp;[u8; BLOCK_LEN]&gt;::try_from(&amp;in_out[(src.start + i)..][..BLOCK_LEN]).unwrap();
+            transform(input)
+        };
+        let output &#x3D; &lt;&amp;mut [u8; BLOCK_LEN]&gt;::try_from(&amp;mut in_out[i..][..BLOCK_LEN]).unwrap();
+        *output &#x3D; block;
+    }
+}
+
+```
+
+### ISC License
+
+- ring 0.17.14
+
+```
+// Copyright 2018 Brian Smith.
+//
+// Permission to use, copy, modify, and/or distribute this software for any
+// purpose with or without fee is hereby granted, provided that the above
+// copyright notice and this permission notice appear in all copies.
+//
+// THE SOFTWARE IS PROVIDED &quot;AS IS&quot; AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+// WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+// MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+// SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+// WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
+// OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+// CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
 //! Serialization and deserialization.
 
 #[doc(hidden)]
@@ -1393,6 +1471,43 @@ mod ffi;
 pub(super) mod fallback;
 mod sha2_32;
 mod sha2_64;
+
+```
+
+### ISC License
+
+- ring 0.17.14
+
+```
+// Copyright 2022 Brian Smith.
+//
+// Permission to use, copy, modify, and/or distribute this software for any
+// purpose with or without fee is hereby granted, provided that the above
+// copyright notice and this permission notice appear in all copies.
+//
+// THE SOFTWARE IS PROVIDED &quot;AS IS&quot; AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+// WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+// MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+// SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+// WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
+// OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+// CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+/// Polyfill for &#x60;Option::unwrap()&#x60; as a const fn; feature &#x60;const_option&#x60;.
+/// https://github.com/rust-lang/rust/issues/67441.
+/// TODO(MSRV): Replace this with &#x60;x.unwrap()&#x60;.
+///
+/// &#x60;T: Copy&#x60; avoids &quot;constant functions cannot evaluate destructors.&quot;
+pub const fn unwrap_const&lt;T&gt;(x: Option&lt;T&gt;) -&gt; T
+where
+    T: Copy,
+{
+    if let Some(x) &#x3D; x {
+        x
+    } else {
+        panic!(&quot;unwrap_const on &#x60;None&#x60;&quot;);
+    }
+}
 
 ```
 
@@ -1475,6 +1590,37 @@ mod bits_tests;
 // OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 // CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
+//! Utilities to make dealing with slices less tediuous.
+
+/// Replaces the first N elements of &#x60;a&#x60; with the first N elements of &#x60;b&#x60;, where
+/// N is &#x60;core::cmp::min(a.len(), b.len())&#x60;, leaving the rest unchanged.
+pub fn overwrite_at_start&lt;T: Copy&gt;(a: &amp;mut [T], b: &amp;[T]) {
+    a.iter_mut().zip(b).for_each(|(a, b)| {
+        *a &#x3D; *b;
+    });
+}
+
+```
+
+### ISC License
+
+- ring 0.17.14
+
+```
+// Copyright 2024 Brian Smith.
+//
+// Permission to use, copy, modify, and/or distribute this software for any
+// purpose with or without fee is hereby granted, provided that the above
+// copyright notice and this permission notice appear in all copies.
+//
+// THE SOFTWARE IS PROVIDED &quot;AS IS&quot; AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+// WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+// MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+// SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+// WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
+// OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+// CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
 pub use self::{
     array::Array,
     base::{IndexError, Overlapping},
@@ -1484,6 +1630,44 @@ pub use self::{
 mod array;
 mod base;
 mod partial_block;
+
+```
+
+### ISC License
+
+- ring 0.17.14
+
+```
+// Copyright 2024 Brian Smith.
+//
+// Permission to use, copy, modify, and/or distribute this software for any
+// purpose with or without fee is hereby granted, provided that the above
+// copyright notice and this permission notice appear in all copies.
+//
+// THE SOFTWARE IS PROVIDED &quot;AS IS&quot; AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+// WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+// MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+// SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+// WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
+// OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+// CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+use crate::testutil;
+use core::{marker::PhantomData, mem::size_of};
+
+/// A ZST that can be added to any type to make the type &#x60;!Send&#x60;.
+#[derive(Clone, Copy)]
+pub struct NotSend(PhantomData&lt;*mut ()&gt;);
+
+impl NotSend {
+    pub const VALUE: Self &#x3D; Self(PhantomData);
+}
+
+#[allow(deprecated)]
+const _: () &#x3D; testutil::compile_time_assert_clone::&lt;NotSend&gt;();
+#[allow(deprecated)]
+const _: () &#x3D; testutil::compile_time_assert_copy::&lt;NotSend&gt;();
+const _: () &#x3D; assert!(size_of::&lt;NotSend&gt;() &#x3D;&#x3D; 0);
 
 ```
 
@@ -1609,7 +1793,7 @@ CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ### ISC License
 
-- rustls-webpki 0.103.14
+- rustls-webpki 0.103.17
 
 ```
 Except as otherwise noted, this project is licensed under the following
@@ -1631,6 +1815,22 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 The files under third-party/chromium are licensed as described in
 third-party/chromium/LICENSE.
+
+```
+
+### ISC License
+
+- aws-lc-rs 1.20.0
+- aws-lc-sys 0.48.0
+
+```
+ISC License
+
+Copyright &lt;year&gt; &lt;owner&gt;
+
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED &quot;AS IS&quot; AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ```
 
@@ -1786,13 +1986,13 @@ THE SOFTWARE.
 
 ### MIT License
 
-- cfg-if 1.0.4
-- js-sys 0.3.104
-- socket2 0.6.5
-- wasm-bindgen-macro-support 0.2.127
-- wasm-bindgen-macro 0.2.127
-- wasm-bindgen-shared 0.2.127
-- wasm-bindgen 0.2.127
+- cfg-if 1.0.5
+- js-sys 0.3.108
+- socket2 0.6.7
+- wasm-bindgen-macro-support 0.2.131
+- wasm-bindgen-macro 0.2.131
+- wasm-bindgen-shared 0.2.131
+- wasm-bindgen 0.2.131
 
 ```
 Copyright (c) 2014 Alex Crichton
@@ -1825,7 +2025,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- mio 1.2.2
+- mio 1.2.6
 
 ```
 Copyright (c) 2014 Carl Lerche and other MIO contributors
@@ -1852,7 +2052,7 @@ THE SOFTWARE.
 
 ### MIT License
 
-- errno 0.3.14
+- errno 0.3.15
 
 ```
 Copyright (c) 2014 Chris Wong
@@ -1885,7 +2085,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- mime 0.3.17
+- mime 0.3.18
 
 ```
 Copyright (c) 2014 Sean McArthur
@@ -1913,10 +2113,10 @@ THE SOFTWARE.
 
 ### MIT License
 
-- bitflags 2.13.1
-- regex-automata 0.4.18
-- regex-syntax 0.8.11
-- regex 1.13.1
+- bitflags 2.13.2
+- regex-automata 0.4.19
+- regex-syntax 0.8.12
+- regex 1.13.2
 
 ```
 Copyright (c) 2014 The Rust Project Developers
@@ -1949,7 +2149,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- rand_pcg 0.10.2
+- rand_pcg 0.10.3
 
 ```
 Copyright (c) 2014-2017 Melissa O&#x27;Neill and PCG Project contributors
@@ -1983,7 +2183,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- flate2 1.1.9
+- flate2 1.1.11
 
 ```
 Copyright (c) 2014-2026 Alex Crichton
@@ -2016,7 +2216,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- hyper 1.11.0
+- hyper 1.13.1
 
 ```
 Copyright (c) 2014-2026 Sean McArthur
@@ -2043,7 +2243,7 @@ THE SOFTWARE.
 
 ### MIT License
 
-- unicase 2.9.0
+- unicase 2.10.0
 
 ```
 Copyright (c) 2014-2026 Sean McArthur
@@ -2141,7 +2341,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- hashbrown 0.17.1
+- hashbrown 0.17.2
 
 ```
 Copyright (c) 2016 Amanieu d&#x27;Antras
@@ -2207,7 +2407,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- rustls 0.23.43
+- rustls 0.23.49
 
 ```
 Copyright (c) 2016 Joseph Birr-Pixton &lt;jpixton@gmail.com&gt;
@@ -2240,7 +2440,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- httpdate 1.0.3
+- httpdate 1.0.4
 
 ```
 Copyright (c) 2016 Pyfisch
@@ -2267,7 +2467,7 @@ THE SOFTWARE.
 
 ### MIT License
 
-- indexmap 2.14.0
+- indexmap 2.15.0
 
 ```
 Copyright (c) 2016--2017
@@ -2300,7 +2500,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- equivalent 1.0.2
+- equivalent 1.0.3
 
 ```
 Copyright (c) 2016--2023
@@ -2432,7 +2632,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- h2 0.4.18
+- h2 0.4.21
 
 ```
 Copyright (c) 2017 h2 authors
@@ -2465,7 +2665,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- http 1.5.0
+- http 1.6.0
 
 ```
 Copyright (c) 2017 http-rs authors
@@ -2498,7 +2698,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- tokio-rustls 0.26.4
+- tokio-rustls 0.26.6
 
 ```
 Copyright (c) 2017 quininer kel
@@ -2531,7 +2731,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- signal-hook-registry 1.4.8
+- signal-hook-registry 1.4.9
 - signal-hook 0.3.18
 
 ```
@@ -2565,7 +2765,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- bytes 1.12.1
+- bytes 1.12.2
 
 ```
 Copyright (c) 2018 Carl Lerche
@@ -2598,7 +2798,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- smallvec 1.15.2
+- smallvec 1.16.7
 
 ```
 Copyright (c) 2018 The Servo Project Developers
@@ -2631,9 +2831,9 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- quinn-proto 0.11.17
-- quinn-udp 0.5.15
-- quinn 0.11.11
+- quinn-proto 0.11.19
+- quinn-udp 0.5.16
+- quinn 0.11.12
 
 ```
 Copyright (c) 2018 The quinn Developers
@@ -2648,7 +2848,7 @@ THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRES
 
 ### MIT License
 
-- want 0.3.1
+- want 0.3.2
 
 ```
 Copyright (c) 2018-2019 Sean McArthur
@@ -2805,7 +3005,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- zeroize 1.9.0
+- zeroize 1.9.2
 
 ```
 Copyright (c) 2018-2026 The RustCrypto Project Developers
@@ -2838,7 +3038,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- getrandom 0.4.3
+- getrandom 0.4.4
 
 ```
 Copyright (c) 2018-2026 The rust-random Project Developers
@@ -2905,7 +3105,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- bumpalo 3.20.3
+- bumpalo 3.20.4
 
 ```
 Copyright (c) 2019 Nick Fitzgerald
@@ -2938,8 +3138,8 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- tracing-core 0.1.36
-- tracing 0.1.44
+- tracing-core 0.1.37
+- tracing 0.1.45
 
 ```
 Copyright (c) 2019 Tokio Contributors
@@ -3006,7 +3206,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- chacha20 0.10.1
+- chacha20 0.10.2
 
 ```
 Copyright (c) 2019-2026 The RustCrypto Project Developers
@@ -3074,10 +3274,42 @@ DEALINGS IN THE SOFTWARE.
 ### MIT License
 
 - cpufeatures 0.2.17
-- cpufeatures 0.3.0
 
 ```
 Copyright (c) 2020-2025 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the &quot;Software&quot;), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+```
+
+### MIT License
+
+- cpufeatures 0.3.2
+
+```
+Copyright (c) 2020-2026 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3174,7 +3406,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- rustls-pki-types 1.15.1
+- rustls-pki-types 1.16.0
 
 ```
 Copyright (c) 2023 Dirkjan Ochtman &lt;dirkjan@ochtman.nl&gt;
@@ -3207,7 +3439,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- powerfmt 0.2.0
+- powerfmt 0.2.1
 
 ```
 Copyright (c) 2023 Jacob Pratt et al.
@@ -3234,7 +3466,7 @@ SOFTWARE.
 
 ### MIT License
 
-- hyper-util 0.1.20
+- hyper-util 0.1.22
 
 ```
 Copyright (c) 2023-2025 Sean McArthur
@@ -3261,7 +3493,7 @@ THE SOFTWARE.
 
 ### MIT License
 
-- deranged 0.5.8
+- deranged 0.5.9
 
 ```
 Copyright (c) 2024 Jacob Pratt et al.
@@ -3288,7 +3520,7 @@ SOFTWARE.
 
 ### MIT License
 
-- lru-slab 0.1.2
+- lru-slab 0.1.3
 
 ```
 Copyright (c) 2024 The lru-slab Developers
@@ -3303,15 +3535,15 @@ THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRES
 
 ### MIT License
 
-- anstream 1.0.0
-- anstyle-parse 1.0.0
-- anstyle-query 1.1.5
-- anstyle-wincon 3.0.11
-- anstyle 1.0.14
-- clap 4.6.6
-- clap_builder 4.6.6
-- clap_lex 1.1.0
-- colorchoice 1.0.5
+- anstream 1.0.1
+- anstyle-parse 1.0.1
+- anstyle-query 1.1.6
+- anstyle-wincon 3.0.12
+- anstyle 1.0.15
+- clap 4.6.10
+- clap_builder 4.6.10
+- clap_lex 1.1.2
+- colorchoice 1.0.6
 - is_terminal_polyfill 1.70.2
 - once_cell_polyfill 1.70.2
 
@@ -3395,7 +3627,7 @@ SOFTWARE.
 
 ### MIT License
 
-- libc 0.2.189
+- libc 0.2.192
 
 ```
 Copyright (c) The Rust Project Developers
@@ -3428,7 +3660,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- rand 0.10.2
+- rand 0.10.5
 
 ```
 Copyright 2018 Developers of the Rand project
@@ -3462,7 +3694,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- crc32fast 1.5.0
+- crc32fast 1.5.6
 
 ```
 MIT License
@@ -3521,35 +3753,6 @@ SOFTWARE.
 
 ### MIT License
 
-- tinyvec_macros 0.1.1
-
-```
-MIT License
-
-Copyright (c) 2020 Soveu
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the &quot;Software&quot;), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-```
-
-### MIT License
-
 - web-time 1.1.0
 
 ```
@@ -3581,9 +3784,11 @@ SOFTWARE.
 
 - cashttpd 0.1.0
 - brotli-decompressor 4.0.3
-- r-efi 6.0.0
+- r-efi 7.2.0
 - rcgen 0.13.2
+- windows-link 0.101.0
 - windows-link 0.2.1
+- windows-sys 0.101.0
 - windows-sys 0.52.0
 - windows-sys 0.61.2
 - windows-targets 0.52.6
@@ -3621,8 +3826,8 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- tokio-util 0.7.19
-- tokio 1.53.1
+- tokio-util 0.7.20
+- tokio 1.55.0
 
 ```
 MIT License
@@ -3680,7 +3885,7 @@ SOFTWARE.
 
 ### MIT License
 
-- miniz_oxide 0.8.9
+- miniz_oxide 0.9.1
 
 ```
 MIT License
@@ -3713,7 +3918,7 @@ SOFTWARE.
 
 ### MIT License
 
-- miniz_oxide 0.8.9
+- miniz_oxide 0.9.1
 
 ```
 MIT License
@@ -3745,7 +3950,7 @@ SOFTWARE.
 
 ### MIT License
 
-- rustc-hash 2.1.3
+- rustc-hash 2.1.5
 
 ```
 Permission is hereby granted, free of charge, to any
@@ -3778,21 +3983,20 @@ DEALINGS IN THE SOFTWARE.
 - adler2 2.0.1
 - atomic-waker 1.1.2
 - fastrand 2.5.0
-- itoa 1.0.18
+- itoa 1.0.19
 - once_cell 1.21.4
-- pin-project-lite 0.2.17
+- pin-project-lite 0.2.19
 - proc-macro2 1.0.107
 - quote 1.0.47
-- serde 1.0.229
-- serde_core 1.0.229
-- serde_json 1.0.151
-- serde_yaml 0.9.34+deprecated
-- syn 2.0.119
-- syn 3.0.3
-- thiserror-impl 2.0.20
-- thiserror 2.0.20
-- unicode-ident 1.0.24
-- unsafe-libyaml 0.2.11
+- serde 1.0.230
+- serde_core 1.0.230
+- serde_json 1.0.157
+- serde_norway 0.9.42
+- syn 3.0.10
+- thiserror-impl 2.0.24
+- thiserror 2.0.24
+- unicode-ident 1.0.27
+- unsafe-libyaml-norway 0.2.15
 - wasi 0.11.1+wasi-snapshot-preview1
 - zmij 1.0.23
 
@@ -3825,7 +4029,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- tinyvec 1.12.0
+- tinyvec 1.13.3
 
 ```
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the &quot;Software&quot;), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
@@ -3838,7 +4042,7 @@ THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRES
 
 ### MIT License
 
-- tracing-core 0.1.36
+- tracing-core 0.1.37
 
 ```
 The MIT License (MIT)
@@ -3926,8 +4130,8 @@ THE SOFTWARE.
 ### MIT License
 
 - aho-corasick 1.1.5
-- byteorder 1.5.0
-- memchr 2.8.3
+- byteorder 1.5.1
+- memchr 2.8.4
 
 ```
 The MIT License (MIT)
@@ -3993,6 +4197,36 @@ The MIT License (MIT)
 Copyright (c) 2015 Danny Guo
 Copyright (c) 2016 Titus Wormer &lt;tituswormer@gmail.com&gt;
 Copyright (c) 2018 Akash Kurdekar
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the &quot;Software&quot;), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+```
+
+### MIT License
+
+- aws-lc-sys 0.48.0
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2015-2020 the fiat-crypto authors (see
+https://github.com/mit-plv/fiat-crypto/blob/master/AUTHORS).
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the &quot;Software&quot;), to deal
@@ -4132,7 +4366,7 @@ SOFTWARE.
 
 ### Unicode License v3
 
-- unicode-ident 1.0.24
+- unicode-ident 1.0.27
 
 ```
 UNICODE LICENSE V3
@@ -4175,6 +4409,4 @@ not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
-```
-
-
+```\n
