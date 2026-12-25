@@ -91,10 +91,13 @@ jobs:
           # Some upstream crates (e.g. mime_guess) ship an embedded LICENSE
           # file with CRLF line endings, which cargo-about copies verbatim;
           # `.gitattributes`' `* text=auto` normalizes CRLF to LF on commit,
-          # so the checked-out committed file never has them. Strip \r from
-          # both sides before diffing so that normalization isn't reported
-          # as drift.
-          diff <(tr -d '\r' < LICENSE.committed-generated.md) <(tr -d '\r' < LICENSE.generated.md)
+          # so the checked-out committed file never has them. Also remove
+          # trailing whitespace and blank lines because embedded upstream
+          # license files can contain both. Preserve all license text.
+          normalize_license() {
+            tr -d '\r' | awk '{ sub(/[[:space:]]+$/, ""); lines[NR] = $0 } END { while (NR > 0 && lines[NR] == "") NR--; for (i = 1; i <= NR; i++) print lines[i] }'
+          }
+          diff <(normalize_license < LICENSE.committed-generated.md) <(normalize_license < LICENSE.generated.md)
 
   build:
     needs: test

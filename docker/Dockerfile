@@ -75,6 +75,7 @@ ENV PROJECT_NAME=${PROJECT_NAME}
 
 RUN apk add --no-cache tini ca-certificates \
     php84 php84-cgi python3 perl lua5.4 ruby tor \
+ && apk upgrade --no-cache \
  && ln -s /usr/bin/php-cgi84 /usr/local/bin/php-cgi \
  && ln -s /usr/bin/lua5.4 /usr/local/bin/lua
 # Alpine only ships versioned php/php-cgi and lua binaries (php84/php-cgi84,
