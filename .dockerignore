@@ -1,12 +1,32 @@
+# .dockerignore created on 12/24/26 at 19:22
+
+# version control
 .git/
 .gitignore
+.gitattributes
+
+# local and secret config
 .env
+app.env
+default.env
+.claude/
+
+# build artifacts
+binaries/
+releases/
+.ci-tmp/
 target/
 xtask/target/
+
+# runtime volume data
 volumes/
-*.md
-# LICENSE.md is a compile input, not documentation - src/assets.rs embeds it
-# with include_str! so --licenses/--credits can print it (AI.md PART 11).
-# Excluding it here breaks the build, so it is re-included after *.md above.
-!LICENSE.md
+docker/volumes/
+
+# OS files
 .DS_Store
+**/.DS_Store
+Thumbs.db
+
+# docs and meta
+*.md
+!LICENSE.md

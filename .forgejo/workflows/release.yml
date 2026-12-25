@@ -42,25 +42,29 @@ jobs:
           BUILD_EPOCH="$(date -u +%s)"
           export BUILD_EPOCH
           export COMMIT_ID="${GITHUB_SHA}"
-          cargo build --release --target ${{ matrix.target }}
+          case "${{ matrix.target }}" in
+            x86_64-unknown-linux-musl) cargo --config .cargo/release-paths.toml build --release --target "${{ matrix.target }}" ;;
+            *) cargo --config .cargo/release-paths.toml zigbuild --release --target "${{ matrix.target }}" ;;
+          esac
 
       - name: Package artifact
         env:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
+          PROJECT_NAME="${GITHUB_REPOSITORY##*/}"
           mkdir -p binaries
           case "$TARGET" in
-            x86_64-unknown-linux-musl)  ARTIFACT="cashttpd-linux-amd64" ;;
-            aarch64-unknown-linux-musl) ARTIFACT="cashttpd-linux-arm64" ;;
-            x86_64-pc-windows-gnu)      ARTIFACT="cashttpd-windows-amd64.exe" ;;
-            aarch64-pc-windows-gnullvm) ARTIFACT="cashttpd-windows-arm64.exe" ;;
-            x86_64-apple-darwin)        ARTIFACT="cashttpd-darwin-amd64" ;;
-            aarch64-apple-darwin)       ARTIFACT="cashttpd-darwin-arm64" ;;
+            x86_64-unknown-linux-musl)  ARTIFACT="${PROJECT_NAME}-linux-amd64" ;;
+            aarch64-unknown-linux-musl) ARTIFACT="${PROJECT_NAME}-linux-arm64" ;;
+            x86_64-pc-windows-gnu)      ARTIFACT="${PROJECT_NAME}-windows-amd64.exe" ;;
+            aarch64-pc-windows-gnullvm) ARTIFACT="${PROJECT_NAME}-windows-arm64.exe" ;;
+            x86_64-apple-darwin)        ARTIFACT="${PROJECT_NAME}-darwin-amd64" ;;
+            aarch64-apple-darwin)       ARTIFACT="${PROJECT_NAME}-darwin-arm64" ;;
           esac
           case "$TARGET" in
-            *-pc-windows-*) BIN="cashttpd.exe" ;;
-            *)              BIN="cashttpd" ;;
+            *-pc-windows-*) BIN="${PROJECT_NAME}.exe" ;;
+            *)              BIN="$PROJECT_NAME" ;;
           esac
           cp "target/$TARGET/release/$BIN" "binaries/$ARTIFACT"
 
@@ -69,6 +73,7 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
+          PROJECT_NAME="${GITHUB_REPOSITORY##*/}"
           case "$TARGET" in
             *-unknown-linux-musl)
               # musl static-pie binaries self-reference their own musl
@@ -76,20 +81,34 @@ jobs:
               # (0x...)`) even though they have no external dynamic
               # dependency — `file` is the authoritative static-linkage
               # check here; `ldd` is captured for the log but not gated on.
-              ldd "target/$TARGET/release/cashttpd" 2>&1 || true
-              file "target/$TARGET/release/cashttpd" | grep -qE 'static-pie linked|statically linked'
+              ldd "target/$TARGET/release/$PROJECT_NAME" 2>&1 || true
+              file "target/$TARGET/release/$PROJECT_NAME" | grep -qE 'static-pie linked|statically linked'
               ;;
             *-apple-darwin)
-              otool -L "target/$TARGET/release/cashttpd"
+              LLVM_OBJDUMP="$(find "$(rustc --print sysroot)/lib/rustlib" -path '*/bin/llvm-objdump' -type f -print -quit)"
+              test -x "$LLVM_OBJDUMP"
+              dylibs="$("$LLVM_OBJDUMP" --macho --dylibs-used "target/$TARGET/release/$PROJECT_NAME")"
+              printf '%s\n' "$dylibs"
+              printf '%s\n' "$dylibs" | awk '
+                /^[[:space:]]*\/(System\/Library|usr\/lib)\// { next }
+                /^[[:space:]]*\/.*\.dylib/ { print "non-Apple dynamic library: " $1; failed=1 }
+                END { exit failed }
+              '
               ;;
             *-pc-windows-*)
-              dumpbin /dependents "target/$TARGET/release/cashttpd.exe"
+              WINDOWS_OBJDUMP="$(find "$(rustc --print sysroot)/lib/rustlib" -path '*/bin/llvm-objdump' -type f -print -quit)"
+              dependencies="$("$WINDOWS_OBJDUMP" -p "target/$TARGET/release/${PROJECT_NAME}.exe")"
+              printf '%s\n' "$dependencies"
+              if printf '%s\n' "$dependencies" | grep -Eiq 'DLL Name:[[:space:]]*(libgcc_s|libwinpthread|libstdc\+\+|libatomic|libgomp)[^[:space:]]*\.dll'; then
+                echo "MinGW runtime DLL dependency found in ${PROJECT_NAME}.exe" >&2
+                exit 1
+              fi
               ;;
           esac
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
-          name: cashttpd-${{ matrix.target }}
+          name: ${{ github.event.repository.name }}-${{ matrix.target }}
           path: binaries/
           retention-days: 30
 
@@ -131,7 +150,7 @@ jobs:
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
         with:
           path: binaries
-          pattern: cashttpd-*
+          pattern: ${{ github.event.repository.name }}-*
           merge-multiple: true
 
       - name: Generate SBOM
@@ -147,7 +166,7 @@ jobs:
             --name "$(basename "$GITHUB_REPOSITORY")-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
             --entrypoint sh \
             -v "$PWD":/work -w /work casjaysdev/rust:latest -c 'cargo cyclonedx --format json'
-          cp bom.json "binaries/cashttpd-bom.json"
+          cp bom.json "binaries/${{ github.event.repository.name }}-bom.json"
 
       - name: Generate aggregate checksums
         # Two aggregate checksum files covering every published artifact
@@ -173,7 +192,7 @@ jobs:
 
       - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a  # v3.0.0
         with:
-          subject-path: binaries/cashttpd-*
+          subject-path: binaries/${{ github.event.repository.name }}-*
 
   publish-image:
     needs: build

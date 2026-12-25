@@ -1,104 +1,91 @@
-PROJECT_NAME  ?= cashttpd
-PROJECT_ORG   ?= casapps
-PROJECT_IMAGE ?= casjaysdev/rust:latest
-VERSION       := $(shell grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)"/\1/')
+PROJECT_NAME      ?= $(shell sed -n 's/^project_name:[[:space:]]*//p' IDEA.md | head -n1 | tr -d '[:space:]')
+PROJECT_ORG       ?= $(shell sed -n 's/^project_org:[[:space:]]*//p' IDEA.md | head -n1 | tr -d '[:space:]')
+INTERNAL_NAME     ?= $(shell sed -n 's/^internal_name:[[:space:]]*//p' IDEA.md | head -n1 | tr -d '[:space:]')
+INTERNAL_ORG      ?= $(shell sed -n 's/^internal_org:[[:space:]]*//p' IDEA.md | head -n1 | tr -d '[:space:]')
+PROJECT_IMAGE     ?= casjaysdev/rust:latest
+PROJECT_TMP_DIR   ?= $(shell printf '%s/%s/%s' "$${TMPDIR:-$(HOME)/.local/tmp}" "$(INTERNAL_ORG)" "$(INTERNAL_NAME)")
+CARGO_CACHE       ?= $(PROJECT_TMP_DIR)/rust/cargo
+CARGO_TARGET      ?= $(PROJECT_TMP_DIR)/rust/target
+BINDIR            ?= $(PROJECT_TMP_DIR)/rust/bin
+RELDIR            ?= $(PROJECT_TMP_DIR)/rust/release
+DOCKER_MEM        ?= 8g
+DOCKER_CPUS       ?= 2
+DOCKER_CPU_SHARES ?= 256
+DOCKER_TIMEOUT    ?= 3600
+CARGO_TARGET_MAX_MB ?= 40960
+VERSION           ?= $(shell v=; [ -r release.txt ] && v=$$(tr -d '[:space:]' < release.txt); if [ -n "$$v" ]; then echo "$$v"; else git rev-parse --short=7 HEAD 2>/dev/null || echo devel; fi)
+COMMIT_ID         := $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo N/A)
+BUILD_EPOCH       := $(shell date -u +%s)
+BUILD_DATE        := $(shell date -u -d '@$(BUILD_EPOCH)' +%Y-%m-%dT%H:%M:%SZ)
+SOURCE_URL        := $(shell git remote get-url origin | sed -E 's#^git@([^:]+):#https://\1/#; s#\.git$$##')
 
-CARGO_CACHE   ?= $(HOME)/.cargo
-RUSTUP_CACHE  ?= $(HOME)/.rustup
-SCCACHE_CACHE ?= $(HOME)/.cache/sccache
-CARGO_TARGET  ?= $(HOME)/.cache/cargo-target/$(PROJECT_NAME)
-
-# Every cargo invocation names the musl target explicitly rather than relying
-# on the toolchain image's default host target. `.cargo/config.toml` applies
-# `-C target-feature=+crt-static` to the musl targets, and when the requested
-# target *is* the host target cargo also applies those rustflags to host build
-# artifacts — which makes proc-macro crates (`tokio-macros`, `futures-macro`,
-# `thiserror-impl`, and the rest of the async stack's build-time dependencies)
-# unbuildable, since a statically linked CRT cannot produce the dynamic
-# library a proc-macro is. Naming the target explicitly keeps `+crt-static` on
-# the shipped binary (PART 0 "Single Static Binary") while letting host-side
-# proc-macros build normally.
-CARGO_TARGET_TRIPLE ?= $(shell uname -m)-unknown-linux-musl
-
-RUN           := docker run --rm \
-	--name "$(PROJECT_NAME)-$$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
-	-v $(PWD):/work -w /work \
-	-e CARGO_BUILD_TARGET=$(CARGO_TARGET_TRIPLE) \
-	-v $(CARGO_CACHE):/root/.cargo \
-	-v $(RUSTUP_CACHE):/root/.rustup \
-	-v $(SCCACHE_CACHE):/root/.cache/sccache \
-	-v $(CARGO_TARGET):/root/.cache/cargo-target \
+CARGO_DOCKER := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthcheck \
+	--name "$(PROJECT_NAME)-$$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+	--memory=$(DOCKER_MEM) --cpus=$(DOCKER_CPUS) --cpu-shares=$(DOCKER_CPU_SHARES) \
+	-v "$(PWD):/app" -v "$(PROJECT_TMP_DIR):$(PROJECT_TMP_DIR)" \
+	-v "$(CARGO_CACHE)/registry:/usr/local/share/cargo/registry" \
+	-v "$(CARGO_CACHE)/git:/usr/local/share/cargo/git" \
+	-w /app -e CARGO_HOME=/usr/local/share/cargo \
+	-e CARGO_TARGET_DIR=$(CARGO_TARGET) -e VERSION=$(VERSION) \
+	-e COMMIT_ID=$(COMMIT_ID) -e BUILD_EPOCH=$(BUILD_EPOCH) \
 	$(PROJECT_IMAGE)
 
-.PHONY: help fmt fmt-check lint test build build-release release doc run deny about clean
-
-help:
-	@echo "$(PROJECT_NAME) v$(VERSION)"
-	@echo ""
-	@echo "Targets:"
-	@echo "  fmt            Format code"
-	@echo "  fmt-check      Check formatting"
-	@echo "  lint           Run clippy"
-	@echo "  test           Run cargo fmt --check and cargo test"
-	@echo "  build          Build debug binary"
-	@echo "  build-release  Build release binary"
-	@echo "  release        Alias for build-release"
-	@echo "  doc            Build documentation"
-	@echo "  run            Run the server locally"
-	@echo "  deny           Run cargo deny checks"
-	@echo "  about          Generate LICENSE.generated.md"
-	@echo "  clean          Clean build artifacts"
-
-fmt:
-	@mkdir -p $(CARGO_CACHE) $(RUSTUP_CACHE) $(SCCACHE_CACHE) $(CARGO_TARGET)
-	$(RUN) cargo fmt --all
-
-fmt-check:
-	@mkdir -p $(CARGO_CACHE) $(RUSTUP_CACHE) $(SCCACHE_CACHE) $(CARGO_TARGET)
-	$(RUN) cargo fmt --all --check
-
-lint:
-	@mkdir -p $(CARGO_CACHE) $(RUSTUP_CACHE) $(SCCACHE_CACHE) $(CARGO_TARGET)
-	$(RUN) cargo clippy --workspace --all-targets --all-features -- -D warnings
-
-test:
-	@mkdir -p $(CARGO_CACHE) $(RUSTUP_CACHE) $(SCCACHE_CACHE) $(CARGO_TARGET)
-	$(RUN) sh -c 'cargo fmt --all --check && cargo test --workspace --all-features'
+.DEFAULT_GOAL := help
+.PHONY: build release docker test clean help
 
 build:
-	@mkdir -p $(CARGO_CACHE) $(RUSTUP_CACHE) $(SCCACHE_CACHE) $(CARGO_TARGET)
-	$(RUN) cargo build
+	@mkdir -p "$(CARGO_CACHE)/registry" "$(CARGO_CACHE)/git" "$(CARGO_TARGET)" "$(BINDIR)"
+	$(CARGO_DOCKER) sh -c '{ [ "$$(du -sm "$(CARGO_TARGET)" | cut -f1)" -lt $(CARGO_TARGET_MAX_MB) ] || find "$(CARGO_TARGET)" -mindepth 1 -delete; } && cargo build && cp "$(CARGO_TARGET)/debug/$(PROJECT_NAME)" "$(BINDIR)/$(PROJECT_NAME)"'
 
-build-release:
-	@mkdir -p $(CARGO_CACHE) $(RUSTUP_CACHE) $(SCCACHE_CACHE) $(CARGO_TARGET)
-	$(RUN) cargo build --release
+release:
+	@mkdir -p "$(CARGO_CACHE)/registry" "$(CARGO_CACHE)/git" "$(CARGO_TARGET)" "$(RELDIR)"
+	@set -eu; for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm x86_64-apple-darwin aarch64-apple-darwin; do \
+		case "$$target" in \
+			x86_64-unknown-linux-musl) out="$(PROJECT_NAME)-linux-amd64"; bin="$(PROJECT_NAME)" ;; \
+			aarch64-unknown-linux-musl) out="$(PROJECT_NAME)-linux-arm64"; bin="$(PROJECT_NAME)" ;; \
+			x86_64-pc-windows-gnu) out="$(PROJECT_NAME)-windows-amd64.exe"; bin="$(PROJECT_NAME).exe" ;; \
+			aarch64-pc-windows-gnullvm) out="$(PROJECT_NAME)-windows-arm64.exe"; bin="$(PROJECT_NAME).exe" ;; \
+			x86_64-apple-darwin) out="$(PROJECT_NAME)-darwin-amd64"; bin="$(PROJECT_NAME)" ;; \
+			aarch64-apple-darwin) out="$(PROJECT_NAME)-darwin-arm64"; bin="$(PROJECT_NAME)" ;; \
+		esac; \
+		$(CARGO_DOCKER) sh -c 'set -eu; target="$$1"; artifact="$$2"; bin="$$3"; { [ "$$(du -sm "$(CARGO_TARGET)" | cut -f1)" -lt $(CARGO_TARGET_MAX_MB) ] || find "$(CARGO_TARGET)" -mindepth 1 -delete; }; case "$$target" in x86_64-unknown-linux-musl) cargo --config .cargo/release-paths.toml build --release --target "$$target" ;; *) cargo --config .cargo/release-paths.toml zigbuild --release --target "$$target" ;; esac; cp "$(CARGO_TARGET)/$$target/release/$$bin" "$$artifact"; case "$$target" in *-unknown-linux-musl) file "$$artifact" | grep -qE "static-pie linked|statically linked" ;; esac' release "$$target" "$(RELDIR)/$$out" "$$bin"; \
+	done
+	@printf "%s\n" "$(VERSION)" > "$(RELDIR)/version.txt"
+	@cd "$(RELDIR)" && files="$$(find . -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -printf "%f\n" | sort)" && printf "%s\n" "$$files" | xargs sha256sum > sha256.txt && printf "%s\n" "$$files" | xargs sha512sum > sha512.txt
 
-release: build-release
+docker:
+	docker buildx build --load -f docker/Dockerfile \
+		--provenance=false \
+		--build-arg PROJECT_ORG=$(PROJECT_ORG) --build-arg PROJECT_NAME=$(PROJECT_NAME) \
+		--build-arg VERSION=$(VERSION) --build-arg COMMIT_ID=$(COMMIT_ID) \
+		--build-arg BUILD_EPOCH=$(BUILD_EPOCH) \
+		--annotation "manifest:org.opencontainers.image.title=$(PROJECT_NAME)" \
+		--annotation "manifest:org.opencontainers.image.description=Containerized version of $(PROJECT_NAME)" \
+		--annotation "manifest:org.opencontainers.image.vendor=$(PROJECT_ORG)" \
+		--annotation "manifest:org.opencontainers.image.authors=$(PROJECT_ORG)" \
+		--annotation "manifest:org.opencontainers.image.url=$(SOURCE_URL)" \
+		--annotation "manifest:org.opencontainers.image.source=$(SOURCE_URL)" \
+		--annotation "manifest:org.opencontainers.image.documentation=$(SOURCE_URL)" \
+		--annotation "manifest:org.opencontainers.image.vcs-type=Git" \
+		--annotation "manifest:org.opencontainers.image.licenses=MIT" \
+		--annotation "manifest:org.opencontainers.image.created=$(BUILD_DATE)" \
+		--annotation "manifest:org.opencontainers.image.version=$(VERSION)" \
+		--annotation "manifest:org.opencontainers.image.revision=$(COMMIT_ID)" \
+		-t $(PROJECT_NAME):$(VERSION) -t $(PROJECT_NAME):latest .
 
-doc:
-	@mkdir -p $(CARGO_CACHE) $(RUSTUP_CACHE) $(SCCACHE_CACHE) $(CARGO_TARGET)
-	$(RUN) cargo doc --workspace --no-deps
-
-run:
-	@mkdir -p $(CARGO_CACHE) $(RUSTUP_CACHE) $(SCCACHE_CACHE) $(CARGO_TARGET)
-	docker run --rm \
-		--name "$(PROJECT_NAME)-$$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
-		-p 127.0.0.1:59123:59123 \
-		-v $(PWD):/work -w /work \
-		-v $(CARGO_CACHE):/root/.cargo \
-		-v $(RUSTUP_CACHE):/root/.rustup \
-		-v $(SCCACHE_CACHE):/root/.cache/sccache \
-		-v $(CARGO_TARGET):/root/.cache/cargo-target \
-		$(PROJECT_IMAGE) cargo run -- --listen ::1 --port 59123 --dir /work
-
-deny:
-	@mkdir -p $(CARGO_CACHE) $(RUSTUP_CACHE) $(SCCACHE_CACHE) $(CARGO_TARGET)
-	$(RUN) cargo deny check licenses advisories bans sources
-
-about:
-	@mkdir -p $(CARGO_CACHE) $(RUSTUP_CACHE) $(SCCACHE_CACHE) $(CARGO_TARGET)
-	$(RUN) cargo about generate about.hbs -o LICENSE.generated.md
+test:
+	@mkdir -p "$(CARGO_CACHE)/registry" "$(CARGO_CACHE)/git" "$(CARGO_TARGET)"
+	$(CARGO_DOCKER) sh -c '{ [ "$$(du -sm "$(CARGO_TARGET)" | cut -f1)" -lt $(CARGO_TARGET_MAX_MB) ] || find "$(CARGO_TARGET)" -mindepth 1 -delete; } && cargo fmt --all --check && cargo test --workspace --all-features'
 
 clean:
-	@mkdir -p $(CARGO_CACHE) $(RUSTUP_CACHE) $(SCCACHE_CACHE) $(CARGO_TARGET)
-	$(RUN) cargo clean
+	@mkdir -p "$(CARGO_CACHE)/registry" "$(CARGO_CACHE)/git" "$(CARGO_TARGET)"
+	$(CARGO_DOCKER) cargo clean
+
+help:
+	@echo "Targets:"
+	@echo "  build   Build the debug binary into the project temp directory"
+	@echo "  release Build static release binaries and aggregate checksums"
+	@echo "  docker  Build the local production image"
+	@echo "  test    Format check and run the workspace tests"
+	@echo "  clean   Remove this project's Cargo target artifacts"
+	@echo "  help    Show this list"

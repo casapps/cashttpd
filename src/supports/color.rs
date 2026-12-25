@@ -35,15 +35,6 @@ pub fn parse_color_flag(value: &str) -> Option<bool> {
 /// ANSI 16-color indices (0-15) for TUI/CLI semantic roles.
 /// `ratatui::style::Color::Indexed()` and the `ESC[38;5;{n}m` escape both
 /// accept these indices directly.
-///
-/// AI.md's own reference snippet derives `Serialize`/`Deserialize` here;
-/// that derive is deferred until config-file loading needs it — see
-/// TODO.AI.md for why (this toolchain image's host triple is itself
-/// `x86_64-unknown-linux-musl`, so the project's own required
-/// `.cargo/config.toml` `+crt-static` rustflag for that exact target also
-/// applies to proc-macro/build-script compilation, which cannot produce a
-/// `crt-static` dylib — any proc-macro-derive dependency, `serde_derive`
-/// included, fails to build under plain `cargo build`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalPalette {
     pub foreground: String,

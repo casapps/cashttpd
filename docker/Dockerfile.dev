@@ -1,16 +1,26 @@
 # syntax=docker/dockerfile:1
-# Development image for cashttpd — same shape as docker/Dockerfile but
+# Development image — same shape as docker/Dockerfile but
 # runs the debug build. Tagged :devel.
 
 ARG PROJECT_ORG
 ARG PROJECT_NAME
+ARG VERSION=devel
+ARG COMMIT_ID=N/A
+ARG BUILD_EPOCH=0
 
 # Same arrangement as docker/Dockerfile: the builder runs under the target
 # platform itself (QEMU-emulated for a foreign arch) rather than
 # cross-compiling — casjaysdev/rust:latest has no aarch64-linux-musl-cross
 # linker installed, so a `--platform=$BUILDPLATFORM` cross-build fails
-# building `ring`'s C dependencies.
+# building `aws-lc-rs`'s C dependencies.
 FROM casjaysdev/rust:latest AS builder
+ARG PROJECT_NAME
+ARG VERSION
+ARG COMMIT_ID
+ARG BUILD_EPOCH
+ENV VERSION=${VERSION}
+ENV COMMIT_ID=${COMMIT_ID}
+ENV BUILD_EPOCH=${BUILD_EPOCH}
 WORKDIR /work
 COPY . .
 # aarch64-unknown-linux-musl's self-contained rustup sysroot is less complete
@@ -51,11 +61,12 @@ RUN set -eu; \
     fi; \
     cargo build --target "${RUST_TARGET}"; \
     mkdir -p /out; \
-    cp "target/${RUST_TARGET}/debug/cashttpd" /out/cashttpd
+    cp "target/${RUST_TARGET}/debug/${PROJECT_NAME}" "/out/${PROJECT_NAME}"
 
 FROM alpine:latest AS runtime
 ARG PROJECT_ORG
 ARG PROJECT_NAME
+ENV PROJECT_NAME=${PROJECT_NAME}
 
 RUN apk add --no-cache tini ca-certificates \
     php84 php84-cgi python3 perl lua5.4 ruby tor \
@@ -64,20 +75,24 @@ RUN apk add --no-cache tini ca-certificates \
 # See docker/Dockerfile for why these packages/symlinks are needed —
 # same runtime stage shape, kept in sync deliberately.
 
-COPY --from=builder /out/cashttpd /usr/local/bin/cashttpd
+COPY --from=builder /out/ /out/
 COPY docker/rootfs/usr/local/bin/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/cashttpd
+RUN cp "/out/${PROJECT_NAME}" "/usr/local/bin/${PROJECT_NAME}" \
+ && chmod +x /usr/local/bin/entrypoint.sh "/usr/local/bin/${PROJECT_NAME}" \
+ && rm -r /out
 
 # No USER directive and no group/user creation here (AI.md PART 5
 # "Container Runtime Rules" -> "Privilege drop, not Dockerfile users").
-# The container starts as root; cashttpd itself creates its own dedicated
+# The container starts as root; the application creates its own dedicated
 # user/group, sets directory permissions, then drops privileges once
 # initialization completes.
+
+EXPOSE 8080
 
 STOPSIGNAL SIGTERM
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD ["/usr/local/bin/cashttpd", "--version"]
+  CMD wget -q -O /dev/null http://127.0.0.1:8080/server-info || exit 1
 
 ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
-CMD [ "cashttpd", "serve", "--debug" ]
+CMD [ "serve", "--listen", "0.0.0.0", "--port", "8080", "--debug" ]

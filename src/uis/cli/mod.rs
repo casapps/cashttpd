@@ -7,9 +7,8 @@ use clap::{Arg, ArgAction, Command};
 
 /// Builds the top-level flag/subcommand grammar for the CLI-style surface
 /// (IDEA.md "CLI flags (full reference)"). Uses clap's builder API rather
-/// than `features = ["derive"]` — the derive proc-macro cannot be built on
-/// this project's musl-hosted, `+crt-static` toolchain (see the `clap`
-/// dependency comment in `Cargo.toml`) — but still gets `--help`/`-h` and
+/// than `features = ["derive"]`; the builder keeps this server's command
+/// grammar explicit while still getting `--help`/`-h` and
 /// per-subcommand help generated for free instead of hand-rolled
 /// `std::env::args()` scanning. `--version` keeps its own hand-written
 /// output (embedded build metadata), so clap's automatic version flag is
@@ -144,11 +143,11 @@ pub fn run() {
     std::process::exit(run_with_args(&args));
 }
 
-/// The binary name as actually invoked, taken from argv[0].
+/// The binary name as actually invoked, taken from `argv[0]`.
 ///
 /// AI.md "Output Rules" requires help and version output to show the actual
 /// invoked binary name, so a renamed or symlinked binary must not keep
-/// announcing itself as `cashttpd`. clap derives usage lines from argv[0]
+/// announcing itself as `cashttpd`. clap derives usage lines from `argv[0]`
 /// already; this covers the hand-written `--version` and `--licenses` output.
 fn invoked_name(args: &[String]) -> String {
     args.first()

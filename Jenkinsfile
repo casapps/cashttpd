@@ -8,6 +8,7 @@ pipeline {
 
     environment {
         RUST_IMAGE = 'casjaysdev/rust:latest'
+        PROJECT_NAME = "${env.JOB_NAME.tokenize('/').last()}"
     }
 
     stages {
@@ -27,7 +28,7 @@ pipeline {
                         docker { image "${RUST_IMAGE}"; reuseNode true }
                     }
                     steps {
-                        sh 'cargo build --release'
+                        sh 'cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl'
                     }
                 }
             }
@@ -72,13 +73,6 @@ pipeline {
                         docker { image "${RUST_IMAGE}"; reuseNode true }
                     }
                     steps {
-                        // This step runs inside the RUST_IMAGE docker agent (see
-                        // this stage's `agent` block above), which already
-                        // overrides the container ENTRYPOINT via Jenkins'
-                        // docker-pipeline plugin, so no explicit `--entrypoint`
-                        // override is needed here (unlike the ad hoc `docker run`
-                        // calls below, which run outside any `agent { docker }`
-                        // context and DO need the override).
                         sh 'cargo deny check licenses advisories bans sources'
                         // `cargo-about` is part of casjaysdev/rust:latest
                         // (verified directly against the image:
@@ -86,12 +80,8 @@ pipeline {
                         // straight against the maintained toolchain image - no
                         // local extension image needed (AI.md "Toolchain
                         // Image": never create docker/Dockerfile.build for
-                        // Rust).
-                        // casjaysdev/rust:latest ships a default ENTRYPOINT (an
-                        // unrelated SMTP-config script) that silently intercepts
-                        // ad hoc `docker run` invocations unless overridden —
-                        // confirmed via a real GitHub Actions CI run.
-                        sh 'docker run --rm --entrypoint sh -v "$PWD":/work -w /work casjaysdev/rust:latest -c "cargo about generate about.hbs" > LICENSE.generated.md'
+                        // Rust). This stage already runs in that toolchain image.
+                        sh 'cargo about generate about.hbs > LICENSE.generated.md'
                         sh "sed -n '/<!-- GENERATED:/,\$p' LICENSE.md > LICENSE.committed-generated.md"
                         // Some upstream crates (e.g. mime_guess) ship an embedded
                         // LICENSE file with CRLF line endings, which cargo-about
@@ -154,10 +144,10 @@ pipeline {
                         expression { fileExists('docker/Dockerfile') }
                     }
                     steps {
-                        sh 'DOCKER_BUILDKIT=1 docker build -f docker/Dockerfile -t cashttpd-scan:${BUILD_NUMBER} .'
+                        sh 'DOCKER_BUILDKIT=1 docker build -f docker/Dockerfile -t ${PROJECT_NAME}-scan:${BUILD_NUMBER} .'
                         script {
                             docker.image('aquasec/trivy:0.70.0').inside('--entrypoint="" -v /var/run/docker.sock:/var/run/docker.sock') {
-                                sh 'trivy image --severity CRITICAL,HIGH --exit-code 1 cashttpd-scan:${BUILD_NUMBER}'
+                                sh 'trivy image --severity CRITICAL,HIGH --exit-code 1 ${PROJECT_NAME}-scan:${BUILD_NUMBER}'
                             }
                         }
                     }
@@ -195,22 +185,26 @@ pipeline {
                                         BUILD_EPOCH="$(date -u +%s)"
                                         export BUILD_EPOCH
                                         export COMMIT_ID="${GIT_COMMIT}"
-                                        cargo build --release --target ${TARGET}
+                                        case "$TARGET" in
+                                          x86_64-unknown-linux-musl) cargo --config .cargo/release-paths.toml build --release --target "$TARGET" ;;
+                                          *) cargo --config .cargo/release-paths.toml zigbuild --release --target "$TARGET" ;;
+                                        esac
                                     '''
                                     sh '''
                                         set -euo pipefail
+                                        PROJECT_NAME="${JOB_NAME##*/}"
                                         mkdir -p binaries
                                         case "$TARGET" in
-                                          x86_64-unknown-linux-musl)  ARTIFACT="cashttpd-linux-amd64" ;;
-                                          aarch64-unknown-linux-musl) ARTIFACT="cashttpd-linux-arm64" ;;
-                                          x86_64-pc-windows-gnu)      ARTIFACT="cashttpd-windows-amd64.exe" ;;
-                                          aarch64-pc-windows-gnullvm) ARTIFACT="cashttpd-windows-arm64.exe" ;;
-                                          x86_64-apple-darwin)        ARTIFACT="cashttpd-darwin-amd64" ;;
-                                          aarch64-apple-darwin)       ARTIFACT="cashttpd-darwin-arm64" ;;
+                                          x86_64-unknown-linux-musl)  ARTIFACT="${PROJECT_NAME}-linux-amd64" ;;
+                                          aarch64-unknown-linux-musl) ARTIFACT="${PROJECT_NAME}-linux-arm64" ;;
+                                          x86_64-pc-windows-gnu)      ARTIFACT="${PROJECT_NAME}-windows-amd64.exe" ;;
+                                          aarch64-pc-windows-gnullvm) ARTIFACT="${PROJECT_NAME}-windows-arm64.exe" ;;
+                                          x86_64-apple-darwin)        ARTIFACT="${PROJECT_NAME}-darwin-amd64" ;;
+                                          aarch64-apple-darwin)       ARTIFACT="${PROJECT_NAME}-darwin-arm64" ;;
                                         esac
                                         case "$TARGET" in
-                                          *-pc-windows-*) BIN="cashttpd.exe" ;;
-                                          *)              BIN="cashttpd" ;;
+                                          *-pc-windows-*) BIN="${PROJECT_NAME}.exe" ;;
+                                          *)              BIN="$PROJECT_NAME" ;;
                                         esac
                                         cp "target/$TARGET/release/$BIN" "binaries/$ARTIFACT"
                                         case "$TARGET" in
@@ -219,14 +213,28 @@ pipeline {
                                             # musl loader stub in `ldd` output even though they
                                             # have no external dynamic dependency — `file` is the
                                             # authoritative static-linkage check.
-                                            ldd "target/$TARGET/release/cashttpd" 2>&1 || true
-                                            file "target/$TARGET/release/cashttpd" | grep -qE 'static-pie linked|statically linked'
+                                            ldd "target/$TARGET/release/$PROJECT_NAME" 2>&1 || true
+                                            file "target/$TARGET/release/$PROJECT_NAME" | grep -qE 'static-pie linked|statically linked'
                                             ;;
                                           *-apple-darwin)
-                                            otool -L "target/$TARGET/release/cashttpd"
+                                            LLVM_OBJDUMP="$(find "$(rustc --print sysroot)/lib/rustlib" -path '*/bin/llvm-objdump' -type f -print -quit)"
+                                            test -x "$LLVM_OBJDUMP"
+                                            dylibs="$("$LLVM_OBJDUMP" --macho --dylibs-used "target/$TARGET/release/$PROJECT_NAME")"
+                                            printf '%s\n' "$dylibs"
+                                            printf '%s\n' "$dylibs" | awk '
+                                              /^[[:space:]]*\/(System\/Library|usr\/lib)\// { next }
+                                              /^[[:space:]]*\/.*\.dylib/ { print "non-Apple dynamic library: " $1; failed=1 }
+                                              END { exit failed }
+                                            '
                                             ;;
                                           *-pc-windows-*)
-                                            dumpbin /dependents "target/$TARGET/release/cashttpd.exe"
+                                            WINDOWS_OBJDUMP="$(find "$(rustc --print sysroot)/lib/rustlib" -path '*/bin/llvm-objdump' -type f -print -quit)"
+                                            dependencies="$("$WINDOWS_OBJDUMP" -p "target/$TARGET/release/${PROJECT_NAME}.exe")"
+                                            printf '%s\n' "$dependencies"
+                                            if printf '%s\n' "$dependencies" | grep -Eiq 'DLL Name:[[:space:]]*(libgcc_s|libwinpthread|libstdc\+\+|libatomic|libgomp)[^[:space:]]*\.dll'; then
+                                              echo "MinGW runtime DLL dependency found in ${PROJECT_NAME}.exe" >&2
+                                              exit 1
+                                            fi
                                             ;;
                                         esac
                                     '''
@@ -246,10 +254,8 @@ pipeline {
                         // /usr/local/bin/cargo-cyclonedx is present) - no local
                         // extension image needed (AI.md "Toolchain Image":
                         // never create docker/Dockerfile.build for Rust). Same
-                        // default-ENTRYPOINT interception issue as the License
-                        // Compliance stage above — see its comment.
-                        sh 'docker run --rm --entrypoint sh -v "$PWD":/work -w /work casjaysdev/rust:latest -c "cargo cyclonedx --format json"'
-                        sh 'cp bom.json binaries/cashttpd-bom.json'
+                        sh 'cargo cyclonedx --format json'
+                        sh 'cp bom.json "binaries/${PROJECT_NAME}-bom.json"'
                         // Two aggregate checksum files covering every published
                         // artifact (AI.md PART 2 "Binary Model" / PART 5 "Release
                         // Artifacts") — never per-artifact sidecar files.
@@ -259,7 +265,7 @@ pipeline {
                             sha256sum * > sha256.txt
                             sha512sum * > sha512.txt
                         '''
-                        archiveArtifacts artifacts: 'binaries/cashttpd-bom.json,binaries/sha256.txt,binaries/sha512.txt', fingerprint: true
+                        archiveArtifacts artifacts: "binaries/${PROJECT_NAME}-bom.json,binaries/sha256.txt,binaries/sha512.txt", fingerprint: true
                     }
                 }
                 stage('Publish Image') {
@@ -299,7 +305,13 @@ pipeline {
                                 BUILD_DATE="$(date -u -d "@$BUILD_EPOCH" +%Y-%m-%dT%H:%M:%SZ)"
 
                                 printf '%s' "$REGISTRY_TOKEN" | docker login -u "$REGISTRY_USER" --password-stdin "$registry"
-                                docker run --rm --privileged tonistiigi/binfmt:latest --install all
+                                # Privileged mode registers QEMU interpreters for this multi-architecture build.
+                                PROJECT_NAME="$name"
+                                PROJECT_IMAGE="tonistiigi/binfmt:latest"
+                                docker run --rm --no-healthcheck --privileged \
+                                  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                                  --memory=8g --cpus=4 --cpu-shares=1024 \
+                                  "$PROJECT_IMAGE" --install all
                                 docker buildx create --use --name "$name-builder" 2>/dev/null || true
 
                                 set -- \

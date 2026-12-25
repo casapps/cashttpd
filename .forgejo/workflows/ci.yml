@@ -35,17 +35,6 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: casjaysdev/rust:latest
-    # `.cargo/config.toml` attaches `-C target-feature=+crt-static` to the
-    # musl targets; a bare `cargo` invocation with no explicit target applies
-    # those rustflags to host build artifacts too here (the container's host
-    # triple already is x86_64-unknown-linux-musl), which makes proc-macro
-    # crates (a dynamic library by definition) impossible to produce —
-    # "cannot produce proc-macro ... as the target does not support these
-    # crate types". Naming the target explicitly keeps target rustflags off
-    # host units, matching the Makefile's `CARGO_BUILD_TARGET` for local
-    # Docker builds (see Makefile's own comment for the full explanation).
-    env:
-      CARGO_BUILD_TARGET: x86_64-unknown-linux-musl
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
       - run: cargo fmt --all --check
@@ -55,9 +44,6 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: casjaysdev/rust:latest
-    # See the `lint` job's comment above for why this is needed.
-    env:
-      CARGO_BUILD_TARGET: x86_64-unknown-linux-musl
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
       - run: cargo test --workspace --all-features
@@ -66,9 +52,6 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: casjaysdev/rust:latest
-    # See the `lint` job's comment above for why this is needed.
-    env:
-      CARGO_BUILD_TARGET: x86_64-unknown-linux-musl
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
       # IDEA.md does not declare a coverage threshold, so the PART 8 default
@@ -86,9 +69,6 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: casjaysdev/rust:latest
-    # See the `lint` job's comment above for why this is needed.
-    env:
-      CARGO_BUILD_TARGET: x86_64-unknown-linux-musl
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
       - run: cargo doc --workspace --no-deps
@@ -97,31 +77,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
-      - name: cargo deny (inside casjaysdev/rust:latest)
-        # `casjaysdev/rust:latest` ships a default ENTRYPOINT (an unrelated
-        # SMTP-config startup script) that silently intercepts any ad hoc
-        # `docker run` that doesn't explicitly override it — confirmed via a
-        # real CI run ("Executing entrypoint script for alpine" / "Configuring
-        # smtp server", exit code 1). `--entrypoint sh -c '...'` bypasses it.
+      - name: License compliance and attribution
         run: |
-          docker run --rm \
-            --name "$(basename "$GITHUB_REPOSITORY")-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
+          PROJECT_NAME="${GITHUB_REPOSITORY##*/}"
+          PROJECT_IMAGE="casjaysdev/rust:latest"
+          docker run --rm --no-healthcheck \
+            --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+            --memory=8g --cpus=4 --cpu-shares=1024 \
             --entrypoint sh \
-            -v "$PWD":/work -w /work casjaysdev/rust:latest \
-            -c 'cargo deny check licenses advisories bans sources'
-      # `cargo-about` is part of casjaysdev/rust:latest (verified directly
-      # against the image: /usr/local/bin/cargo-about is present), so this
-      # runs straight against the maintained toolchain image — no local
-      # extension image needed (AI.md "Toolchain Image": never create
-      # docker/Dockerfile.build for Rust).
-      - name: Attribution-drift check
-        run: |
-          set -euo pipefail
-          docker run --rm \
-            --name "$(basename "$GITHUB_REPOSITORY")-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
-            --entrypoint sh \
-            -v "$PWD":/work -w /work casjaysdev/rust:latest \
-            -c 'cargo about generate about.hbs' > LICENSE.generated.md
+            -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
+            -c 'cargo deny check licenses advisories bans sources && cargo about generate about.hbs > LICENSE.generated.md'
           sed -n '/<!-- GENERATED:/,$p' LICENSE.md > LICENSE.committed-generated.md
           # Some upstream crates (e.g. mime_guess) ship an embedded LICENSE
           # file with CRLF line endings, which cargo-about copies verbatim;
@@ -136,12 +101,9 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: casjaysdev/rust:latest
-    # See the `lint` job's comment above for why this is needed.
-    env:
-      CARGO_BUILD_TARGET: x86_64-unknown-linux-musl
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
-      - run: cargo build --release
+      - run: cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl
 
   upload-artifacts:
     needs: build
@@ -150,11 +112,11 @@ jobs:
       image: casjaysdev/rust:latest
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
-      - run: cargo build --release --target x86_64-unknown-linux-musl
+      - run: cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
-          name: cashttpd-linux-amd64
-          path: target/x86_64-unknown-linux-musl/release/cashttpd
+          name: ${{ github.event.repository.name }}-linux-amd64
+          path: target/x86_64-unknown-linux-musl/release/${{ github.event.repository.name }}
           retention-days: 7
 
   secret-scan:
@@ -216,15 +178,14 @@ jobs:
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
       - name: cargo audit (inside casjaysdev/rust:latest)
-        # `casjaysdev/rust:latest`'s default ENTRYPOINT intercepts ad hoc
-        # `docker run` invocations unless explicitly overridden — see the
-        # identical fix and rationale in the license-compliance job above.
         run: |
-          IMAGE="casjaysdev/rust:latest"
-          docker run --rm -i \
-            --name "$(basename "$GITHUB_REPOSITORY")-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
+          PROJECT_NAME="${GITHUB_REPOSITORY##*/}"
+          PROJECT_IMAGE="casjaysdev/rust:latest"
+          docker run --rm --no-healthcheck \
+            --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+            --memory=8g --cpus=4 --cpu-shares=1024 \
             --entrypoint sh \
-            -v "$PWD":/work -w /work "$IMAGE" -c 'cargo audit'
+            -v "$PWD":/work -w /work "$PROJECT_IMAGE" -c 'cargo audit'
 
   image-scan:
     needs: detect

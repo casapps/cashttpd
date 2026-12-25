@@ -18,7 +18,10 @@
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Arc;
 
+#[cfg(unix)]
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+#[cfg(windows)]
+use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::flag;
 
 /// Shared shutdown state: flips to `true` on the first
@@ -90,7 +93,12 @@ pub fn install_handlers() -> std::io::Result<ShutdownState> {
     let shutdown_requested = Arc::new(AtomicBool::new(false));
     let child_pid = Arc::new(AtomicI32::new(0));
 
-    for sig in [SIGINT, SIGTERM, SIGHUP] {
+    #[cfg(unix)]
+    let signals = [SIGINT, SIGTERM, SIGHUP];
+    #[cfg(windows)]
+    let signals = [SIGINT, SIGTERM];
+
+    for sig in signals {
         // Registered first so it runs on *every* delivery of this signal —
         // including the very first one. A tracked framework dev-server
         // child (see `ShutdownState::track_child_process`) can't wait for
@@ -98,18 +106,22 @@ pub fn install_handlers() -> std::io::Result<ShutdownState> {
         // *second* delivery below terminates the process immediately via
         // `flag::register_conditional_shutdown`, which never runs ordinary
         // `Drop` cleanup.
+        #[cfg(unix)]
         let pid_for_handler = Arc::clone(&child_pid);
-        // SAFETY: the closure only loads an `AtomicI32` and, if non-zero,
-        // calls `kill(2)` via `nix` — both are async-signal-safe operations
-        // with no allocation, locking, or panicking path.
+        // SAFETY: on Unix the closure only loads an `AtomicI32` and calls
+        // `kill(2)` via `nix`; on Windows it performs no child-process work.
+        // The handlers allocate nothing, lock nothing, and cannot panic.
         unsafe {
             signal_hook::low_level::register(sig, move || {
-                let pid = pid_for_handler.load(Ordering::SeqCst);
-                if pid > 0 {
-                    let _ = nix::sys::signal::kill(
-                        nix::unistd::Pid::from_raw(pid),
-                        nix::sys::signal::Signal::SIGTERM,
-                    );
+                #[cfg(unix)]
+                {
+                    let pid = pid_for_handler.load(Ordering::SeqCst);
+                    if pid > 0 {
+                        let _ = nix::sys::signal::kill(
+                            nix::unistd::Pid::from_raw(pid),
+                            nix::sys::signal::Signal::SIGTERM,
+                        );
+                    }
                 }
             })?;
         }

@@ -2,6 +2,7 @@
 # Container entrypoint: prepares runtime dirs, then hands off to the app.
 # Invoked as: tini -> entrypoint.sh -> app (never bypass tini).
 set -e
+app_name="${PROJECT_NAME:-cashttpd}"
 
 mkdir -p "${XDG_CACHE_HOME:-/tmp/cache}" "${XDG_STATE_HOME:-/tmp/state}"
 
@@ -11,8 +12,8 @@ mkdir -p "${XDG_CACHE_HOME:-/tmp/cache}" "${XDG_STATE_HOME:-/tmp/state}"
 # unless the caller already named it explicitly or is invoking an absolute
 # path (e.g. `/bin/sh` for debugging).
 case "$1" in
-  cashttpd | /*) ;;
-  *) set -- cashttpd "$@" ;;
+  "$app_name" | /*) ;;
+  *) set -- "$app_name" "$@" ;;
 esac
 
 # Container-only base-dir default: unless the caller already passed --dir
@@ -29,7 +30,7 @@ for arg in "$@"; do
   esac
 done
 
-if [ "$has_dir_flag" -eq 0 ] && [ "$1" = "cashttpd" ]; then
+if [ "$has_dir_flag" -eq 0 ] && [ "$1" = "$app_name" ] && [ "$2" = "serve" ]; then
   base_dir=""
   for candidate in /site /app /root/site /data/htdocs; do
     if [ -d "$candidate" ]; then
@@ -38,8 +39,7 @@ if [ "$has_dir_flag" -eq 0 ] && [ "$1" = "cashttpd" ]; then
     fi
   done
   [ -n "$base_dir" ] || { base_dir="/site"; mkdir -p "$base_dir"; }
-  shift
-  set -- cashttpd --dir "$base_dir" "$@"
+  set -- "$@" --dir "$base_dir"
 fi
 
 exec "$@"

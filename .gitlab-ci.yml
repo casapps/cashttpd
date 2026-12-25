@@ -41,17 +41,14 @@ license-compliance:
   services:
     - docker:dind
   script:
-    # `casjaysdev/rust:latest` ships a default ENTRYPOINT (an unrelated
-    # SMTP-config startup script) that silently intercepts any ad hoc
-    # `docker run` that doesn't explicitly override it — confirmed via a
-    # real GitHub Actions CI run. `--entrypoint sh -c '...'` bypasses it.
-    - docker run --rm --entrypoint sh -v "$PWD":/work -w /work casjaysdev/rust:latest -c 'cargo deny check licenses advisories bans sources'
-    # `cargo-about` is part of casjaysdev/rust:latest (verified directly
-    # against the image: /usr/local/bin/cargo-about is present), so this runs
-    # straight against the maintained toolchain image - no local extension
-    # image needed (AI.md "Toolchain Image": never create
-    # docker/Dockerfile.build for Rust). Same ENTRYPOINT override as above.
-    - docker run --rm --entrypoint sh -v "$PWD":/work -w /work casjaysdev/rust:latest -c 'cargo about generate about.hbs' > LICENSE.generated.md
+    - |
+      PROJECT_NAME="$CI_PROJECT_NAME"
+      PROJECT_IMAGE="casjaysdev/rust:latest"
+      docker run --rm --no-healthcheck \
+        --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+        --memory=8g --cpus=4 --cpu-shares=1024 \
+        --entrypoint sh -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
+        -c 'cargo deny check licenses advisories bans sources && cargo about generate about.hbs > LICENSE.generated.md'
     - sed -n '/<!-- GENERATED:/,$p' LICENSE.md > LICENSE.committed-generated.md
     # Some upstream crates (e.g. mime_guess) ship an embedded LICENSE file
     # with CRLF line endings, which cargo-about copies verbatim, while
@@ -62,7 +59,7 @@ license-compliance:
 build:
   stage: build
   script:
-    - cargo build --release
+    - cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl
 
 secret-scan:
   stage: security
@@ -97,8 +94,13 @@ vuln-scan:
     - exists:
         - Cargo.lock
   script:
-    # Same default-ENTRYPOINT interception issue as license-compliance above.
-    - docker run --rm --entrypoint sh -v "$PWD":/work -w /work casjaysdev/rust:latest -c 'cargo audit'
+    - |
+      PROJECT_NAME="$CI_PROJECT_NAME"
+      PROJECT_IMAGE="casjaysdev/rust:latest"
+      docker run --rm --no-healthcheck \
+        --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+        --memory=8g --cpus=4 --cpu-shares=1024 \
+        --entrypoint sh -v "$PWD":/work -w /work "$PROJECT_IMAGE" -c 'cargo audit'
 
 image-scan:
   stage: security
@@ -135,37 +137,57 @@ release-build:
     - BUILD_EPOCH="$(date -u +%s)"
     - export BUILD_EPOCH
     - export COMMIT_ID="$CI_COMMIT_SHA"
-    - cargo build --release --target "$TARGET"
-    - mkdir -p binaries
     - |
       case "$TARGET" in
-        x86_64-unknown-linux-musl)  ARTIFACT="cashttpd-linux-amd64" ;;
-        aarch64-unknown-linux-musl) ARTIFACT="cashttpd-linux-arm64" ;;
-        x86_64-pc-windows-gnu)      ARTIFACT="cashttpd-windows-amd64.exe" ;;
-        aarch64-pc-windows-gnullvm) ARTIFACT="cashttpd-windows-arm64.exe" ;;
-        x86_64-apple-darwin)        ARTIFACT="cashttpd-darwin-amd64" ;;
-        aarch64-apple-darwin)       ARTIFACT="cashttpd-darwin-arm64" ;;
+        x86_64-unknown-linux-musl) cargo --config .cargo/release-paths.toml build --release --target "$TARGET" ;;
+        *) cargo --config .cargo/release-paths.toml zigbuild --release --target "$TARGET" ;;
+      esac
+    - mkdir -p binaries
+    - |
+      PROJECT_NAME="$CI_PROJECT_NAME"
+      case "$TARGET" in
+        x86_64-unknown-linux-musl)  ARTIFACT="${PROJECT_NAME}-linux-amd64" ;;
+        aarch64-unknown-linux-musl) ARTIFACT="${PROJECT_NAME}-linux-arm64" ;;
+        x86_64-pc-windows-gnu)      ARTIFACT="${PROJECT_NAME}-windows-amd64.exe" ;;
+        aarch64-pc-windows-gnullvm) ARTIFACT="${PROJECT_NAME}-windows-arm64.exe" ;;
+        x86_64-apple-darwin)        ARTIFACT="${PROJECT_NAME}-darwin-amd64" ;;
+        aarch64-apple-darwin)       ARTIFACT="${PROJECT_NAME}-darwin-arm64" ;;
       esac
     - |
       case "$TARGET" in
-        *-pc-windows-*) BIN="cashttpd.exe" ;;
-        *)              BIN="cashttpd" ;;
+        *-pc-windows-*) BIN="${PROJECT_NAME}.exe" ;;
+        *)              BIN="$PROJECT_NAME" ;;
       esac
     - cp "target/$TARGET/release/$BIN" "binaries/$ARTIFACT"
     - |
+      PROJECT_NAME="$CI_PROJECT_NAME"
       case "$TARGET" in
         *-unknown-linux-musl)
           # musl static-pie binaries self-reference their own musl loader
           # stub in `ldd` output even though they have no external dynamic
           # dependency — `file` is the authoritative static-linkage check.
-          ldd "target/$TARGET/release/cashttpd" 2>&1 || true
-          file "target/$TARGET/release/cashttpd" | grep -qE 'static-pie linked|statically linked'
+          ldd "target/$TARGET/release/$CI_PROJECT_NAME" 2>&1 || true
+          file "target/$TARGET/release/$CI_PROJECT_NAME" | grep -qE 'static-pie linked|statically linked'
           ;;
         *-apple-darwin)
-          otool -L "target/$TARGET/release/cashttpd"
+          LLVM_OBJDUMP="$(find "$(rustc --print sysroot)/lib/rustlib" -path '*/bin/llvm-objdump' -type f -print -quit)"
+          test -x "$LLVM_OBJDUMP"
+          dylibs="$("$LLVM_OBJDUMP" --macho --dylibs-used "target/$TARGET/release/$PROJECT_NAME")"
+          printf '%s\n' "$dylibs"
+          printf '%s\n' "$dylibs" | awk '
+            /^[[:space:]]*\/(System\/Library|usr\/lib)\// { next }
+            /^[[:space:]]*\/.*\.dylib/ { print "non-Apple dynamic library: " $1; failed=1 }
+            END { exit failed }
+          '
           ;;
         *-pc-windows-*)
-          dumpbin /dependents "target/$TARGET/release/cashttpd.exe"
+          WINDOWS_OBJDUMP="$(find "$(rustc --print sysroot)/lib/rustlib" -path '*/bin/llvm-objdump' -type f -print -quit)"
+          dependencies="$("$WINDOWS_OBJDUMP" -p "target/$TARGET/release/${PROJECT_NAME}.exe")"
+          printf '%s\n' "$dependencies"
+          if printf '%s\n' "$dependencies" | grep -Eiq 'DLL Name:[[:space:]]*(libgcc_s|libwinpthread|libstdc\+\+|libatomic|libgomp)[^[:space:]]*\.dll'; then
+            echo "MinGW runtime DLL dependency found in ${PROJECT_NAME}.exe" >&2
+            exit 1
+          fi
           ;;
       esac
   artifacts:
@@ -185,11 +207,14 @@ release-sbom:
   script:
     # `cargo-cyclonedx` is part of casjaysdev/rust:latest (verified directly
     # against the image: /usr/local/bin/cargo-cyclonedx is present), so this
-    # runs straight against the maintained toolchain image - no local
-    # extension image needed (AI.md "Toolchain Image": never create
-    # docker/Dockerfile.build for Rust). Same ENTRYPOINT override as above.
-    - docker run --rm --entrypoint sh -v "$PWD":/work -w /work casjaysdev/rust:latest -c 'cargo cyclonedx --format json'
-    - cp bom.json "binaries/cashttpd-bom.json"
+    - |
+      PROJECT_NAME="$CI_PROJECT_NAME"
+      PROJECT_IMAGE="casjaysdev/rust:latest"
+      docker run --rm --no-healthcheck \
+        --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+        --memory=8g --cpus=4 --cpu-shares=1024 \
+        --entrypoint sh -v "$PWD":/work -w /work "$PROJECT_IMAGE" -c 'cargo cyclonedx --format json'
+    - cp bom.json "binaries/$CI_PROJECT_NAME-bom.json"
     # Two aggregate checksum files covering every published artifact
     # (AI.md PART 2 "Binary Model" / PART 5 "Release Artifacts") — never
     # per-artifact sidecar files.
@@ -207,7 +232,14 @@ release-sbom:
     # The whole builder stage is QEMU-emulated for a foreign target platform
     # (casjaysdev/rust:latest has no cross-compile linker installed), same
     # as the Alpine runtime stage.
-    - docker run --rm --privileged tonistiigi/binfmt:latest --install all
+    - |
+      PROJECT_NAME="$CI_PROJECT_NAME"
+      PROJECT_IMAGE="tonistiigi/binfmt:latest"
+      # Privileged mode registers QEMU interpreters for the multi-architecture build.
+      docker run --rm --no-healthcheck --privileged \
+        --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+        --memory=8g --cpus=4 --cpu-shares=1024 \
+        "$PROJECT_IMAGE" --install all
     - docker buildx create --use --name "${CI_PROJECT_NAME}-builder"
     # release.txt wins when present (AI.md PART 10 "Version precedence")
     - |

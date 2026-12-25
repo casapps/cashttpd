@@ -368,14 +368,14 @@ fn cert_is_currently_valid(cert_der: &[u8]) -> bool {
 // ---------------------------------------------------------------------------
 // ACME v2 (RFC 8555) HTTP-01 client. Hand-rolled HTTPS request/response
 // framing (see module doc comment for why `ureq` isn't used); JWS signing
-// via `ring` (ECDSA P-256); JSON via `serde_json`; CSR generation via
+// via `aws-lc-rs` (ECDSA P-256); JSON via `serde_json`; CSR generation via
 // `rcgen`. Modeled on `servers::parse_request`'s own hand-rolled HTTP/1.1
 // framing.
 // ---------------------------------------------------------------------------
 mod acme {
     use super::*;
-    use ring::rand::SystemRandom;
-    use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+    use aws_lc_rs::rand::SystemRandom;
+    use aws_lc_rs::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
     use serde_json::{json, Value};
     use std::collections::HashMap;
 
@@ -387,12 +387,9 @@ mod acme {
         let account_key_pkcs8 =
             EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
                 .map_err(|_| io::Error::other("ACME account key generation failed"))?;
-        let account_key = EcdsaKeyPair::from_pkcs8(
-            &ECDSA_P256_SHA256_FIXED_SIGNING,
-            account_key_pkcs8.as_ref(),
-            &rng,
-        )
-        .map_err(|_| io::Error::other("ACME account key load failed"))?;
+        let account_key =
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, account_key_pkcs8.as_ref())
+                .map_err(|_| io::Error::other("ACME account key load failed"))?;
 
         let directory = get_json(DIRECTORY_URL)?;
         let new_nonce_url = url_str(&directory, "newNonce")?;
@@ -684,7 +681,7 @@ mod acme {
             jwk["x"].as_str().unwrap_or_default(),
             jwk["y"].as_str().unwrap_or_default()
         );
-        let digest = ring::digest::digest(&ring::digest::SHA256, canonical.as_bytes());
+        let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, canonical.as_bytes());
         base64_url(digest.as_ref())
     }
 

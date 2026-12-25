@@ -1,25 +1,29 @@
 # syntax=docker/dockerfile:1
-# Production runtime image for cashttpd — two-stage build.
+# Production runtime image — two-stage build.
 # Builder stage uses the maintained casjaysdev/rust:latest toolchain image;
 # no docker/Dockerfile.build is used (AI.md PART 5 "Toolchain Image").
 
 ARG PROJECT_ORG
 ARG PROJECT_NAME
+ARG VERSION=devel
+ARG COMMIT_ID=N/A
+ARG BUILD_EPOCH=0
 
 # The builder runs under the target platform itself (QEMU-emulated for a
 # foreign arch, same as the runtime stage) rather than cross-compiling: the
 # casjaysdev/rust:latest image has no aarch64-linux-musl-cross linker
 # installed, so `FROM --platform=$BUILDPLATFORM` + `--target
-# aarch64-unknown-linux-musl` fails building `ring`'s C dependencies. Native
+# aarch64-unknown-linux-musl` fails building `aws-lc-rs`'s C dependencies. Native
 # per-platform build with an explicit `--target` (below) keeps this correct
 # even though it is slower than a genuine cross-compile.
 FROM casjaysdev/rust:latest AS builder
-# Build metadata (AI.md PART 6 "Build Metadata" / PART 5 "Build-Time
-# Metadata Args"): the caller captures BUILD_EPOCH once and derives
-# BUILD_DATE from it for the OCI-annotation build step; only BUILD_EPOCH
-# and COMMIT_ID are exported here, for build.rs to embed into the binary.
-ARG BUILD_EPOCH
+ARG PROJECT_NAME
+# Build metadata is embedded by build.rs. BUILD_DATE is for image metadata
+# only and is never passed to Cargo.
+ARG VERSION
 ARG COMMIT_ID
+ARG BUILD_EPOCH
+ENV VERSION=${VERSION}
 ENV BUILD_EPOCH=${BUILD_EPOCH}
 ENV COMMIT_ID=${COMMIT_ID}
 WORKDIR /work
@@ -60,13 +64,14 @@ RUN set -eu; \
       LIBGCC_A="$(find /usr/lib/gcc -name libgcc.a | head -1)"; \
       [ -n "${LIBGCC_A}" ] && ln -sf "${LIBGCC_A}" "${SYSROOT_LIB}/libgcc.a"; \
     fi; \
-    cargo build --release --target "${RUST_TARGET}"; \
+    cargo --config .cargo/release-paths.toml build --release --target "${RUST_TARGET}"; \
     mkdir -p /out; \
-    cp "target/${RUST_TARGET}/release/cashttpd" /out/cashttpd
+    cp "target/${RUST_TARGET}/release/${PROJECT_NAME}" "/out/${PROJECT_NAME}"
 
 FROM alpine:latest AS runtime
 ARG PROJECT_ORG
 ARG PROJECT_NAME
+ENV PROJECT_NAME=${PROJECT_NAME}
 
 RUN apk add --no-cache tini ca-certificates \
     php84 php84-cgi python3 perl lua5.4 ruby tor \
@@ -79,22 +84,26 @@ RUN apk add --no-cache tini ca-certificates \
 # with zero configuration" requirement. python3/perl/ruby already match the
 # built-in table's command names as installed, no symlink needed. `tor` is
 # installed for local dev use (e.g. onion-service/proxy testing) but is not
-# started automatically — cashttpd itself never launches it.
+# started automatically — the application never launches it.
 
-COPY --from=builder /out/cashttpd /usr/local/bin/cashttpd
+COPY --from=builder /out/ /out/
 COPY docker/rootfs/usr/local/bin/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/cashttpd
+RUN cp "/out/${PROJECT_NAME}" "/usr/local/bin/${PROJECT_NAME}" \
+ && chmod +x /usr/local/bin/entrypoint.sh "/usr/local/bin/${PROJECT_NAME}" \
+ && rm -r /out
 
 # No USER directive and no group/user creation here (AI.md PART 5
 # "Container Runtime Rules" -> "Privilege drop, not Dockerfile users").
-# The container starts as root; cashttpd itself creates its own dedicated
+# The container starts as root; the application creates its own dedicated
 # user/group, sets directory permissions, then drops privileges once
 # initialization completes.
+
+EXPOSE 8080
 
 STOPSIGNAL SIGTERM
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD ["/usr/local/bin/cashttpd", "--version"]
+  CMD wget -q -O /dev/null http://127.0.0.1:8080/server-info || exit 1
 
 ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
-CMD [ "cashttpd", "serve" ]
+CMD [ "serve", "--listen", "0.0.0.0", "--port", "8080" ]
