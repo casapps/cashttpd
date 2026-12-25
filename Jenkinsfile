@@ -144,7 +144,17 @@ pipeline {
                         expression { fileExists('docker/Dockerfile') }
                     }
                     steps {
-                        sh 'DOCKER_BUILDKIT=1 docker build -f docker/Dockerfile -t ${PROJECT_NAME}-scan:${BUILD_NUMBER} .'
+                        sh '''
+                            BUILD_EPOCH="$(date -u +%s)"
+                            PROJECT_ORG="${JOB_NAME%/*}"
+                            DOCKER_BUILDKIT=1 docker build -f docker/Dockerfile \
+                                -t "${PROJECT_NAME}-scan:${BUILD_NUMBER}" \
+                                --build-arg "PROJECT_ORG=${PROJECT_ORG}" \
+                                --build-arg "PROJECT_NAME=${PROJECT_NAME}" \
+                                --build-arg "VERSION=$(printf %.7s "$GIT_COMMIT")" \
+                                --build-arg "COMMIT_ID=${GIT_COMMIT}" \
+                                --build-arg "BUILD_EPOCH=${BUILD_EPOCH}" .
+                        '''
                         script {
                             docker.image('aquasec/trivy:0.70.0').inside('--entrypoint="" -v /var/run/docker.sock:/var/run/docker.sock') {
                                 sh 'trivy image --severity CRITICAL,HIGH --exit-code 1 ${PROJECT_NAME}-scan:${BUILD_NUMBER}'

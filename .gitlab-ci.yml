@@ -113,7 +113,8 @@ image-scan:
   variables:
     DOCKER_BUILDKIT: "1"
   script:
-    - docker build -f docker/Dockerfile -t "$CI_PROJECT_NAMESPACE/$CI_PROJECT_NAME:scan" .
+    - BUILD_EPOCH="$(date -u +%s)"
+    - docker build -f docker/Dockerfile -t "$CI_PROJECT_NAMESPACE/$CI_PROJECT_NAME:scan" --build-arg "PROJECT_ORG=$CI_PROJECT_NAMESPACE" --build-arg "PROJECT_NAME=$CI_PROJECT_NAME" --build-arg "VERSION=$(printf %.7s "$CI_COMMIT_SHA")" --build-arg "COMMIT_ID=$CI_COMMIT_SHA" --build-arg "BUILD_EPOCH=$BUILD_EPOCH" .
     - trivy image --severity CRITICAL,HIGH --exit-code 1 "$CI_PROJECT_NAMESPACE/$CI_PROJECT_NAME:scan"
 
 release-build:
