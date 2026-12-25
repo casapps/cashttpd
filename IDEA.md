@@ -1,6 +1,10 @@
 ## Project description
 
-cashttpd is a developer-focused local web server for running a project directory as a website without setting up a full production web-server stack.
+cashttpd is a local-development HTTP/HTTPS protocol server for developers who
+want to preview a project directory without installing or configuring a
+production web-server stack. It serves static content and common web behavior,
+supports Apache-style access and rewrite files, can run project scripts through
+available interpreters, and can proxy development frameworks.
 
 ## Project variables
 
@@ -11,8 +15,127 @@ internal_org: casapps
 
 ## Business logic
 
-- Serve local project content over HTTP and HTTPS for development and preview.
-- Support modern HTTP versions, common static-site behavior, and familiar Apache-style access and rewrite configuration compatibility.
-- Support CGI and execution of scripts through interpreters available on the host.
-- Provide useful local diagnostics and development-server proxying.
-- This project is a development convenience server and is not intended to replace a production web server.
+**Target users:** Developers running and previewing local projects.
+
+**Surfaces:**
+- GUI: no
+- TUI: yes, for an interactive foreground launch
+- CLI: yes, for server control, automation, and plain output
+
+**Protocol server declaration:** cashttpd is a foreground HTTP protocol
+server. It implements HTTP/1.1 (RFC 9110, RFC 9111, and RFC 9112), HTTP/2
+(RFC 9113), and, when TLS is enabled, HTTP/3 (RFC 9114) over QUIC (RFC 9000).
+TLS uses RFC 8446. It does not define a proprietary wire protocol.
+
+| Protocol | RFCs | Extensions |
+|----------|------|------------|
+| HTTP/1.1 | RFC 9110, RFC 9111, RFC 9112 | Standard HTTP methods, conditional and range requests, and standard response headers |
+| HTTP/2 | RFC 9113 | Negotiated over TLS or prior-knowledge cleartext HTTP/2 |
+| HTTP/3 | RFC 9114, RFC 9000 | Available with TLS; advertised through the standard `Alt-Svc` header |
+| TLS | RFC 8446 | HTTPS and HTTP/3 transport security |
+
+**Features:**
+- **Static files:** Serve content from the selected project directory,
+  including directory indexes, optional listings, MIME types, conditional
+  requests, and byte ranges.
+- **Apache compatibility:** Read `.htaccess` rules for access control,
+  authentication, redirects, rewrites, directory indexes, and error documents;
+  read `.htpasswd` credentials for supported password formats.
+- **Scripts:** Dispatch CGI and configured file extensions through interpreters
+  available to the running process.
+- **TLS:** Resolve configured certificates, request ACME certificates when
+  configured, and use a generated self-signed certificate as the local
+  development fallback.
+- **Development proxy:** Detect or configure a project's framework development
+  server and proxy requests to it.
+- **Diagnostics:** Show local request and handler diagnostics at `/server-info`.
+- **Configuration:** Combine built-in defaults, global configuration,
+  project-specific configuration, environment variables, and CLI overrides.
+  A running server reloads supported configuration changes.
+- **Logging:** Keep access and error logs locally and support configured
+  rotation and retention.
+
+**Data models:**
+- **Server configuration:** Listener address and port, project root, logging,
+  TLS, static-file behavior, script handlers, security headers, and proxy
+  settings. Configuration is local YAML.
+- **Request records:** Timestamp, method, path, handler, status, and applicable
+  request metadata used for access logs and the diagnostics view. These remain
+  local to the running server.
+- **TLS material:** Certificates and private keys used by the listener. Private
+  keys are local files and are not logged or transmitted except as required by
+  the ACME protocol.
+
+**User flows:**
+- **Preview a project:** Start cashttpd in a project directory or name a root
+  with `--dir`; it binds a local development port and serves the content.
+- **Run as a service process:** Use `cashttpd serve`; it stays in the
+  foreground for an external supervisor and shuts down on termination signals.
+- **Configure a project:** Supply CLI, environment, global YAML, or project YAML
+  settings; higher-precedence sources override lower-precedence sources.
+- **Inspect behavior:** Open `/server-info` or review local access and error
+  logs.
+- **Proxy a framework:** Start with a project containing a supported framework
+  or configure an upstream; requests for the configured project are relayed to
+  that development server.
+
+**Business rules:**
+- The default is a local development listener on an available port in the
+  59000–59999 range. This deliberate local-preview behavior overrides PART 14's
+  IANA protocol-port default; an explicit address or port can be configured.
+- The server runs in the foreground and never daemonizes itself.
+- HTTP/3 is available only when TLS is enabled.
+- Filesystem paths requested by clients must remain within the configured
+  project root, subject to the project's explicit symlink rules.
+- Script execution runs project-controlled code with the privileges and
+  environment of the server process.
+- cashttpd is intended for local development and preview, not production
+  hosting.
+
+**Platform constraints:**
+- CLI and TUI are supported on the project's Linux, Windows, and macOS release
+  targets. The TUI requires an interactive capable terminal; otherwise the
+  application uses CLI output.
+- Network listeners support IPv4 and IPv6 when available. Local preview binds
+  are the default; non-local exposure requires explicit configuration.
+- Script execution depends on interpreters installed in the runtime
+  environment.
+
+**Trust boundaries & abuse cases:**
+- HTTP request targets, headers, bodies, and remote peers are untrusted. The
+  server validates protocol input, rejects unsafe paths and malformed headers,
+  and applies configured request limits.
+- Project files and `.htaccess` / `.htpasswd` contents are controlled by the
+  project owner. A hostile project can change served content or access rules.
+- CGI and extension handlers execute project-controlled code. Anyone able to
+  write the served project or invoke an exposed script can cause that code to
+  run as the server process; users must only expose trusted project content.
+- Framework proxy destinations are project configuration. A malicious or
+  compromised project can direct the server to an upstream chosen by that
+  configuration.
+- TLS private keys are sensitive local data and must be protected by filesystem
+  permissions; they are not included in diagnostics or normal logs.
+- Abuse case: traversal, symlink escape, or encoded path tricks attempt to read
+  outside the project root. Resolution and checks must refuse the escape.
+- Abuse case: a malformed or oversized request attempts resource exhaustion or
+  parser failure. Request limits and protocol error handling must bound work
+  and keep the server process running.
+
+**Security exceptions:** Running project scripts is an intentional feature.
+Those scripts execute with the server process's local permissions; this tool is
+for trusted local development projects and is not a sandbox.
+
+**Outbound network use:**
+- ACME directory, account, and certificate exchanges when automatic TLS
+  certificate acquisition is enabled. No telemetry or analytics.
+- Configured development-framework upstreams for request proxying.
+
+**Stored data location (per-user):**
+- Configuration: the platform configuration directory under
+  `{internal_org}/{internal_name}`; project-specific YAML remains in the chosen
+  project location.
+- Logs and generated TLS data: platform state/data directories under
+  `{internal_org}/{internal_name}`, unless explicitly configured elsewhere.
+- No user database or cloud-synced application state.
+
+**License exceptions:** none.

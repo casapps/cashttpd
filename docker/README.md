@@ -20,25 +20,25 @@ projects.
 
 ## Build the runtime image
 
-Run from the repository root.
+Run from the repository root. This builds the host-platform image into the
+local Docker image store without publishing it.
 
 ```bash
-DOCKER_BUILDKIT=1 docker build -f docker/Dockerfile \
-  --build-arg PROJECT_ORG=casapps --build-arg PROJECT_NAME=cashttpd \
-  -t cashttpd:latest .
+make docker
 ```
 
 ## Run the server with the port published
 
 ```bash
-PROJECT_NAME="$(basename "$(git rev-parse --show-toplevel)")"
+PROJECT_NAME="$(sed -n 's/^project_name:[[:space:]]*//p' IDEA.md | head -n1)"
 PROJECT_IMAGE="cashttpd:latest"
 
 docker run --rm \
-  --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
-  -p 127.0.0.1:59123:59123 \
+  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  --memory=8g --cpus=4 --cpu-shares=1024 \
+  -p 127.0.0.1:59123:8080 \
   -v "$PWD":/srv/www:ro \
-  "$PROJECT_IMAGE" --listen ::1 --port 59123 --dir /srv/www
+  "$PROJECT_IMAGE" serve --listen 0.0.0.0 --port 8080 --dir /srv/www
 ```
 
 Then from the host:
@@ -57,10 +57,11 @@ Mount your project at whichever of those four paths you prefer:
 
 ```bash
 docker run --rm \
-  --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
-  -p 127.0.0.1:59123:59123 \
+  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  --memory=8g --cpus=4 --cpu-shares=1024 \
+  -p 127.0.0.1:59123:8080 \
   -v "$PWD":/site:ro \
-  "$PROJECT_IMAGE" --listen ::1 --port 59123
+  "$PROJECT_IMAGE" serve --listen 0.0.0.0 --port 8080
 ```
 
 This is a container-only convenience — it does not change cashttpd's own
