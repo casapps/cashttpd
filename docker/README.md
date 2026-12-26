@@ -87,15 +87,12 @@ docker compose -f docker/docker-compose.dev.yml up --build
 
 ## Publish the runtime image
 
-Publishing is CI-driven; there is no manual publish step. Every provider
-(GitHub Actions, Gitea Actions, Forgejo Actions, GitLab CI, Jenkins) runs
-the same pipeline:
-
-- a tag push builds `docker/Dockerfile` and pushes `:latest` and
-  `:{version}`, where `{version}` comes from `release.txt` when that file is
-  present and from the tag name otherwise
-- a push to the default branch builds `docker/Dockerfile.dev` and pushes
-  `:devel`
+Publishing is CI-driven. A non-documentation push to `main` publishes the
+production image as `:{commit}`; when `docker/Dockerfile.dev` exists, it also
+publishes the development image as `:devel`. A stable `MAJOR.MINOR.PATCH`
+tag, with an optional `v` or `V` prefix, publishes `:{version}`, `:latest`,
+and `:{YYMM}`. A `*-beta` tag publishes `:beta`. CI derives the version from
+the pushed tag, never from `release.txt`.
 
 Both are multi-arch (`linux/amd64,linux/arm64`) manifest lists built with
 `docker buildx`. The whole builder stage is QEMU-emulated for a foreign
@@ -112,10 +109,14 @@ of `${GIT_URL}` on Jenkins.
 OCI metadata is attached as manifest annotations only — the images carry no
 `LABEL` instructions.
 
-Credentials: GitHub, Gitea, and Forgejo use the built-in job token; GitLab
-uses `$CI_REGISTRY_USER` / `$CI_REGISTRY_PASSWORD`. Jenkins is the only
-provider needing manual setup — define a username/password credential with
-the ID `container-registry` holding a registry account and its token.
+GitHub uses `GITHUB_TOKEN`. Gitea and Forgejo require the package-scoped
+`PKG_REGISTRY_TOKEN` secret and `PKG_REGISTRY_USER` variable. GitLab uses
+`CI_REGISTRY_USER` and `CI_REGISTRY_PASSWORD`. Jenkins uses the secret-text
+credential identified by `GIT_CREDENTIALS_ID` and logs in as `PROJECT_ORG`.
+
+To copy the same image tags to another registry, set `DOCKER_USERNAME`,
+`DOCKER_TOKEN`, and optionally `DOCKER_REGISTRY` (default `docker.io`) and
+`DOCKER_ORG` (default `DOCKER_USERNAME`).
 
 ## Tests
 
