@@ -42,6 +42,12 @@ jobs:
           BUILD_EPOCH="$(date -u +%s)"
           export BUILD_EPOCH
           export COMMIT_ID="${GITHUB_SHA}"
+          case "$GITHUB_REF" in
+            refs/tags/*) VERSION="${GITHUB_REF#refs/tags/}" ;;
+            *) VERSION="devel" ;;
+          esac
+          case "$VERSION" in v*|V*) VERSION="${VERSION#?}" ;; esac
+          export VERSION
           case "${{ matrix.target }}" in
             x86_64-unknown-linux-musl) cargo --config .cargo/release-paths.toml build --release --target "${{ matrix.target }}" ;;
             *) cargo --config .cargo/release-paths.toml zigbuild --release --target "${{ matrix.target }}" ;;
@@ -226,12 +232,11 @@ jobs:
           esac
           owner="$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
           name="$(printf '%s' "${{ github.event.repository.name }}" | tr '[:upper:]' '[:lower:]')"
-          # release.txt wins when present (AI.md PART 10 "Version precedence")
-          if [ -s release.txt ]; then
-            version="$(tr -d '[:space:]' < release.txt)"
-          else
-            version="${GITHUB_REF#refs/tags/}"
-          fi
+          case "$GITHUB_REF" in
+            refs/tags/*) version="${GITHUB_REF#refs/tags/}" ;;
+            *) version="devel" ;;
+          esac
+          case "$version" in v*|V*) version="${version#?}" ;; esac
           # Captured ONCE; BUILD_DATE is derived from it, never independently
           # captured (AI.md PART 6 "Build Metadata").
           build_epoch="$(date -u +%s)"
@@ -287,6 +292,7 @@ jobs:
             ${{ steps.image.outputs.image }}:latest
             ${{ steps.image.outputs.image }}:${{ steps.image.outputs.version }}
           build-args: |
+            VERSION=${{ steps.image.outputs.version }}
             BUILD_EPOCH=${{ steps.image.outputs.build_epoch }}
             COMMIT_ID=${{ github.sha }}
             PROJECT_ORG=${{ github.repository_owner }}

@@ -252,11 +252,7 @@ jobs:
           esac
           owner="$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
           name="$(printf '%s' "${{ github.event.repository.name }}" | tr '[:upper:]' '[:lower:]')"
-          if [ -s release.txt ]; then
-            version="$(tr -d '[:space:]' < release.txt)"
-          else
-            version="0.0.0"
-          fi
+          version="devel"
           # Captured ONCE; BUILD_DATE is derived from it, never independently
           # captured (AI.md PART 6 "Build Metadata").
           build_epoch="$(date -u +%s)"
@@ -312,6 +308,9 @@ jobs:
           build-args: |
             PROJECT_ORG=${{ github.repository_owner }}
             PROJECT_NAME=${{ github.event.repository.name }}
+            VERSION=${{ steps.image.outputs.version }}
+            COMMIT_ID=${{ github.sha }}
+            BUILD_EPOCH=${{ steps.image.outputs.build_epoch }}
           annotations: ${{ steps.meta.outputs.annotations }}
           # annotations only — no LABEL blocks and no label output
           # (AI.md PART 5 "OCI Annotations (No LABEL Policy)")

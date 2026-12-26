@@ -1,7 +1,6 @@
 use std::{env, fs, path::Path};
 
 fn main() {
-    println!("cargo:rerun-if-changed=release.txt");
     println!("cargo:rerun-if-changed=site.txt");
 
     if Path::new("site.txt").exists() {

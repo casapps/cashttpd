@@ -138,6 +138,9 @@ release-build:
     - BUILD_EPOCH="$(date -u +%s)"
     - export BUILD_EPOCH
     - export COMMIT_ID="$CI_COMMIT_SHA"
+    - VERSION="${CI_COMMIT_TAG:-devel}"
+    - case "$VERSION" in v*|V*) VERSION="${VERSION#?}" ;; esac
+    - export VERSION
     - |
       case "$TARGET" in
         x86_64-unknown-linux-musl) cargo --config .cargo/release-paths.toml build --release --target "$TARGET" ;;
@@ -242,14 +245,11 @@ release-sbom:
         --memory=8g --cpus=4 --cpu-shares=1024 \
         "$PROJECT_IMAGE" --install all
     - docker buildx create --use --name "${CI_PROJECT_NAME}-builder"
-    # release.txt wins when present (AI.md PART 10 "Version precedence")
     - |
-      if [ -s release.txt ]; then
-        VERSION="$(tr -d '[:space:]' < release.txt)"
-      else
-        VERSION="${CI_COMMIT_TAG:-0.0.0}"
-      fi
+      VERSION="${CI_COMMIT_TAG:-devel}"
+      case "$VERSION" in v*|V*) VERSION="${VERSION#?}" ;; esac
       export VERSION
+    - export COMMIT_ID="$CI_COMMIT_SHA"
     # Captured ONCE; BUILD_DATE is derived from it, never independently
     # captured (AI.md PART 6 "Build Metadata").
     - export BUILD_EPOCH="$(date -u +%s)"
@@ -290,6 +290,7 @@ publish-image:
         -f docker/Dockerfile \
         --platform linux/amd64,linux/arm64 \
         --provenance=false \
+        --build-arg "VERSION=$VERSION" \
         --build-arg "BUILD_EPOCH=$BUILD_EPOCH" \
         --build-arg "COMMIT_ID=$CI_COMMIT_SHA" \
         --build-arg "PROJECT_ORG=$CI_PROJECT_NAMESPACE" \
@@ -309,10 +310,14 @@ publish-devel-image:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   script:
     - |
+      set -euo pipefail
       docker buildx build --push \
         -f docker/Dockerfile.dev \
         --platform linux/amd64,linux/arm64 \
         --provenance=false \
+        --build-arg "VERSION=$VERSION" \
+        --build-arg "COMMIT_ID=$COMMIT_ID" \
+        --build-arg "BUILD_EPOCH=$BUILD_EPOCH" \
         --build-arg "PROJECT_ORG=$CI_PROJECT_NAMESPACE" \
         --build-arg "PROJECT_NAME=$CI_PROJECT_NAME" \
         "$@" \

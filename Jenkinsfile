@@ -195,6 +195,9 @@ pipeline {
                                         BUILD_EPOCH="$(date -u +%s)"
                                         export BUILD_EPOCH
                                         export COMMIT_ID="${GIT_COMMIT}"
+                                        VERSION="${TAG_NAME:-devel}"
+                                        case "$VERSION" in v*|V*) VERSION="${VERSION#?}" ;; esac
+                                        export VERSION
                                         case "$TARGET" in
                                           x86_64-unknown-linux-musl) cargo --config .cargo/release-paths.toml build --release --target "$TARGET" ;;
                                           *) cargo --config .cargo/release-paths.toml zigbuild --release --target "$TARGET" ;;
@@ -305,11 +308,8 @@ pipeline {
                                 esac
                                 image="$registry/$org/$name"
 
-                                if [ -s release.txt ]; then
-                                  VERSION="$(tr -d '[:space:]' < release.txt)"
-                                else
-                                  VERSION="${TAG_NAME:-0.0.0}"
-                                fi
+                                VERSION="${TAG_NAME:-devel}"
+                                case "$VERSION" in v*|V*) VERSION="${VERSION#?}" ;; esac
 
                                 BUILD_EPOCH="$(date -u +%s)"
                                 BUILD_DATE="$(date -u -d "@$BUILD_EPOCH" +%Y-%m-%dT%H:%M:%SZ)"
@@ -346,6 +346,7 @@ pipeline {
                                   -f docker/Dockerfile \
                                   --platform linux/amd64,linux/arm64 \
                                   --provenance=false \
+                                  --build-arg "VERSION=$VERSION" \
                                   --build-arg "BUILD_EPOCH=$BUILD_EPOCH" \
                                   --build-arg "COMMIT_ID=$GIT_COMMIT" \
                                   --build-arg "PROJECT_ORG=$org" \
