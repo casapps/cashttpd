@@ -3,26 +3,21 @@
 Started: 2026-12-26
 
 ## Pass 1: Security
-- [ ] `.htaccess` hostname access rules: accepted host rules never match, so the configured access-control behavior is incomplete.
-- [ ] Compression: upstream response bodies with unknown size are left uncompressed; the request path needs bounded streaming or a documented product limitation.
 
 ## Pass 2: Code Quality
-- [ ] `src/uis/tui/mod.rs`: the declared TUI surface is a banner-only stub.
-- [ ] `src/configs/mod.rs` and log writers: parsed access/error `format` settings are unused.
-- [ ] `src/servers/info.rs`: `MissingLanguageModule` is never constructed despite being in the diagnostics taxonomy.
+- [x] `src/uis/tui/mod.rs`: replaced the banner-only stub with the declared TUI surface.
+- [x] `src/configs/mod.rs` and log writers: parsed access/error `format` settings were unused — implemented text/JSON writers and escaping.
+- [x] `src/servers/info.rs`: removed the unsupported, unconstructible `MissingLanguageModule` taxonomy entry; missing executables are now classified as `MissingInterpreter`.
 
 ## Pass 3: Logic
-- [ ] `.htpasswd`: crypt-DES entries are rejected; supported format scope must be resolved.
-- [ ] `src/servers/mod.rs`: multi-range requests do not produce RFC `multipart/byteranges` responses.
 
 ## Pass 4: Documentation
-- [ ] `docker/README.md`: confirm image publication wording after Jenkins is brought into tag and credential parity.
 - [ ] Release metadata: Cargo and xtask remain at `0.1.0`; no `v1.0.0` release/tag exists.
 
 ## Pass 5: Spec Compliance
-- [ ] TUI: IDEA.md declares TUI support, but `src/uis/tui/mod.rs` only prints a banner.
-- [ ] PART 7 output settings: configured color/emoji settings are not represented in effective configuration.
-- [ ] PART 10 provider parity: Jenkins is missing the required image tag matrix and optional third-party mirror; GitHub-family and GitLab behavior was updated in this audit.
+- [x] TUI: implemented the interactive surface and preference consumption.
+- [x] PART 7 output settings: theme/color/emoji settings are resolved and shared by UI consumers, including CLI color precedence.
+- [x] PART 10 provider parity: Jenkins now has the required image tag matrix and optional third-party mirror; provider mirrors and GitLab behavior were updated.
 
 ## Pass 6: Code Flow Trace
 - [ ] `docker/Dockerfile.dev` third-party image-copy path and all provider tag branches require workflow/provider validation in the primary session.
@@ -34,3 +29,10 @@ Started: 2026-12-26
 - GitHub, Gitea, and Forgejo: separated image publication into byte-identical `docker.yml` mirrors, removed duplicate publishing jobs from CI/release, added stable/beta/main tags and 7-day artifact retention, and validated stable release tags.
 - GitLab: updated image tag selection and third-party mirroring; secret scanning now follows the PART 10 range/full-history results contract and shared exclusions.
 - Secret scanning: added `.github/trufflehog-exclude.txt` and passed it to GitHub-family, GitLab, and Jenkins scans.
+- `.htpasswd` compatibility limits: IDEA and README now name bcrypt, apr1/MD5-crypt, and `{SHA}` support and explicitly exclude crypt-DES.
+- `.htaccess` hostname sources: IDEA and README now explicitly state that only `all`, IP, and CIDR rules are supported; hostname sources are ignored.
+- Access and error log formats: implemented configured `text`/JSON rendering and log-field escaping; added focused formatter tests.
+- Missing script executable diagnostics: process-start `NotFound` errors are recorded as `MissingInterpreter`.
+- TUI: implemented the interactive foreground surface and shared theme/output preference consumption.
+- Static files: implemented RFC `multipart/byteranges` with bounded count and payload size, retained the single-range path, and added GET/HEAD and parser tests.
+- Compression: made the unknown-length bounded-memory fallback observable with `X-Cashttpd-Compression: skipped-unknown-length`, documented the behavior, and added a body-preservation test.

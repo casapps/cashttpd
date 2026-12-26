@@ -37,10 +37,15 @@ TLS uses RFC 8446. It does not define a proprietary wire protocol.
 **Features:**
 - **Static files:** Serve content from the selected project directory,
   including directory indexes, optional listings, MIME types, conditional
-  requests, and byte ranges.
+  requests, and byte ranges including multi-range `multipart/byteranges`.
+  Multipart responses are bounded to 16 ranges and 16 MiB of selected file
+  data; larger sets are ignored and served as full responses.
 - **Apache compatibility:** Read `.htaccess` rules for access control,
   authentication, redirects, rewrites, directory indexes, and error documents;
-  read `.htpasswd` credentials for supported password formats.
+  access rules match `all`, IP addresses, and CIDR ranges; hostname-based
+  `Allow`/`Deny` sources are ignored. Read `.htpasswd` credentials with bcrypt,
+  Apache `apr1`/MD5-crypt, or `{SHA}` hashes; legacy Unix crypt-DES hashes are
+  not supported.
 - **Scripts:** Dispatch CGI and configured file extensions through interpreters
   available to the running process.
 - **TLS:** Resolve configured certificates, request ACME certificates when
@@ -48,12 +53,16 @@ TLS uses RFC 8446. It does not define a proprietary wire protocol.
   development fallback.
 - **Development proxy:** Detect or configure a project's framework development
   server and proxy requests to it.
+- **Response compression:** Negotiate Brotli or gzip for eligible text
+  responses. Unknown-length streamed upstream responses remain uncompressed
+  to preserve bounded memory; cashttpd marks this fallback with the
+  `X-Cashttpd-Compression: skipped-unknown-length` response header.
 - **Diagnostics:** Show local request and handler diagnostics at `/server-info`.
 - **Configuration:** Combine built-in defaults, global configuration,
   project-specific configuration, environment variables, and CLI overrides.
   A running server reloads supported configuration changes.
 - **Logging:** Keep access and error logs locally and support configured
-  rotation and retention.
+  rotation, retention, and `combined`/`standard` text or JSON formats.
 
 **Data models:**
 - **Server configuration:** Listener address and port, project root, logging,

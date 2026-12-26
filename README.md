@@ -18,7 +18,12 @@ developer convenience tool, not a production server.
 
 - Single statically linked binary, zero configuration required to start
 - RFC-compliant HTTP/1.1 (status codes, conditional/range requests, headers)
-- `.htaccess` / `.htpasswd` compatibility
+- Multi-range `multipart/byteranges` support, bounded to 16 ranges and 16 MiB
+  of selected data per response
+- `.htaccess` / `.htpasswd` compatibility for supported directives; access
+  rules match IP addresses and CIDR ranges (hostname rules are ignored)
+- `.htpasswd` supports bcrypt, Apache `apr1`/MD5-crypt, and `{SHA}` hashes;
+  legacy Unix crypt-DES hashes are not supported
 - CGI (`cgi-bin/`) and extension-based script execution through interpreters
   available in the runtime environment
 - Optional TLS with automatic certificate resolution
@@ -53,7 +58,16 @@ By default this binds to a loopback address on a random unused port in
 
 Settings resolve in this order, highest wins: CLI flag > environment
 variable > per-project config (`--config {file}`) > global config >
-built-in default. See `cashttpd serve --help` for the available options.
+built-in default. `CASHTTPD_THEME` accepts `dark`, `light`, or `auto`;
+`CASHTTPD_OUTPUT_COLOR` and `CASHTTPD_OUTPUT_EMOJI` accept the shared
+truthy/falsey values in `AI.md` PART 7. The corresponding config keys are
+`theme`, `output.color`, and `output.emoji`. `NO_COLOR` disables color and
+emoji regardless of config or `--color`. Access and error logs accept
+`logging.access.format` / `logging.error.format` values `combined` or
+`standard` for text, or `json`. An unknown-length streamed proxy response is
+passed through uncompressed and marked with
+`X-Cashttpd-Compression: skipped-unknown-length`. See `cashttpd serve --help`
+for the available server options.
 
 ## Development
 

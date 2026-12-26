@@ -27,6 +27,17 @@ local Docker image store without publishing it.
 make docker
 ```
 
+## CI image publication
+
+Provider workflows publish `linux/amd64` and `linux/arm64` images. Main pushes
+publish the short commit tag and, when `docker/Dockerfile.dev` exists, `devel`.
+Stable version tags publish the version, `latest`, and UTC `YYMM` tags; beta
+tags publish `beta`. Set `DOCKER_USERNAME` and `DOCKER_TOKEN` to mirror the
+same tags to another registry; `DOCKER_REGISTRY` defaults to `docker.io` and
+`DOCKER_ORG` defaults to the username. GitHub, Gitea, and Forgejo use the
+byte-identical `.github/.gitea/.forgejo/workflows/docker.yml` provider files;
+GitLab uses the `docker` stage job and Jenkins uses the `Docker` stage.
+
 ## Run the server with the port published
 
 ```bash
