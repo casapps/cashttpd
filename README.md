@@ -29,7 +29,7 @@ developer convenience tool, not a production server.
 - Optional TLS with automatic certificate resolution
   (Let's Encrypt live certs → request a new one → self-signed fallback)
 - Dev-framework reverse-proxying
-- `/server-info` diagnostics dashboard
+- live server diagnostics in the interactive TUI (`d`)
 - TUI (foreground) and CLI (`serve` or `--daemon`) presentation, no GUI
 
 ## Installation
@@ -44,13 +44,24 @@ no installer, no runtime dependencies beyond the kernel.
 cashttpd serve --dir ./my-project
 ```
 
-By default this binds to a loopback address on a random unused port in
-59000–59999. See `cashttpd serve --help` for the server options.
+By default this binds to the loopback address on HTTP port 80, or HTTPS port
+443 when TLS is enabled. See `cashttpd serve --help` for the server options.
+
+## Shell completions
+
+Install completions for the current shell with:
+
+```bash
+eval "$(cashttpd --shell init)"
+```
+
+To print a completion script directly, use
+`cashttpd --shell completions bash` (also supports zsh, fish, and PowerShell).
 
 ## TUI/CLI-style mode behavior
 
 - Foreground on a capable terminal → TUI (default)
-- `--daemon` → CLI-style output, always
+- `--daemon` → CLI-style output, always; the server stays in the foreground
 - Non-interactive/piped/`TERM=dumb`/`CI` contexts → automatic CLI-style
   fallback
 
@@ -67,7 +78,51 @@ emoji regardless of config or `--color`. Access and error logs accept
 `standard` for text, or `json`. An unknown-length streamed proxy response is
 passed through uncompressed and marked with
 `X-Cashttpd-Compression: skipped-unknown-length`. See `cashttpd serve --help`
-for the available server options.
+for the available server options. `daemon.shutdown_timeout` controls how many
+seconds active requests get to drain after SIGTERM or SIGINT; it defaults to
+30. SIGHUP reloads config and TLS certificates, and SIGUSR1 reopens the logs.
+
+The optional health and metrics sidecar is disabled by default and always
+uses a separate HTTP listener from the server's HTTP protocol socket. When
+enabled, `daemon.sidecar.port` is required; `daemon.sidecar.address` defaults
+to `127.0.0.1`. Metrics routes require separate bearer tokens for Prometheus,
+Grafana, and Loki. Health checks do not require a token. Configure these
+settings in local YAML:
+
+```yaml
+daemon:
+  sidecar:
+    enabled: true
+    address: 127.0.0.1
+    port: 8123
+    token: {}
+```
+
+The service token keys are `daemon.sidecar.token.prometheus`,
+`daemon.sidecar.token.grafana`, and `daemon.sidecar.token.loki`. Omit a token
+to have it generated on first start and stored with owner-only permissions.
+Sidecar authentication is independent for each service and does not change
+authentication or request handling on the protocol listener.
+
+The server configuration also reads these optional environment variables:
+
+| Variable | Setting |
+| --- | --- |
+| `CASHTTPD_BASE_DIR` | Project directory (`base_dir`) |
+| `CASHTTPD_LISTEN` | Listener address (`listen`) |
+| `CASHTTPD_PORT` | Listener port (`port`) |
+| `CASHTTPD_LOG_DIR` | Log directory (`log_dir`) |
+| `CASHTTPD_DEBUG` | Debug mode (`debug`) |
+| `CASHTTPD_FQDN` | TLS certificate name (`fqdn`) |
+| `CASHTTPD_TLS_ENABLED` | TLS enablement (`tls.enabled`) |
+| `CASHTTPD_DIRECTORY_LISTING` | Directory listings (`directory_listing`) |
+| `CASHTTPD_SERVER_TOKENS` | Server header detail (`server_tokens`) |
+| `CASHTTPD_TUI_STATUS` | Internal TUI child status feed; set automatically by the interactive TUI |
+
+Per-user paths follow the platform path rules: `HOME` or `USERPROFILE` is
+the fallback home directory; `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and
+`XDG_STATE_HOME` select Linux/BSD config, data, and log roots; Windows uses
+`AppData` for config and `LocalAppData` for data and logs.
 
 ## Development
 
@@ -78,8 +133,9 @@ make test
 make build
 ```
 
-The debug binary and Cargo output stay in the project-scoped temporary
-directory. `make build` is the supported local build command.
+`make test` checks formatting and runs the workspace suite with a 60% line
+coverage floor. The debug binary and Cargo output stay in the project-scoped
+temporary directory. `make build` is the supported local build command.
 
 ## Testing
 
@@ -90,17 +146,19 @@ make test
 Build the local runtime image with `make docker`, then run a server smoke test:
 
 ```bash
+set -eu
 PROJECT_NAME="$(sed -n 's/^project_name:[[:space:]]*//p' IDEA.md | head -n1)"
 PROJECT_IMAGE="${PROJECT_NAME}:latest"
 
-docker run --rm \
+SERVER_CONTAINER_ID="$(docker run --rm --detach \
   --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
   --memory=8g --cpus=4 --cpu-shares=1024 \
-  -p 127.0.0.1:59123:8080 \
+  -p 172.17.0.1:59123:8080 \
   -v "$PWD":/srv/www:ro \
-  "$PROJECT_IMAGE" serve --listen 0.0.0.0 --port 8080 --dir /srv/www
+  "$PROJECT_IMAGE" serve --listen 0.0.0.0 --port 8080 --dir /srv/www)"
+trap 'docker stop "$SERVER_CONTAINER_ID" >/dev/null' EXIT
 
-curl -v http://localhost:59123/
+curl -v http://172.17.0.1:59123/
 ```
 
 ## License

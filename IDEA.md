@@ -57,7 +57,17 @@ TLS uses RFC 8446. It does not define a proprietary wire protocol.
   responses. Unknown-length streamed upstream responses remain uncompressed
   to preserve bounded memory; cashttpd marks this fallback with the
   `X-Cashttpd-Compression: skipped-unknown-length` response header.
-- **Diagnostics:** Show local request and handler diagnostics at `/server-info`.
+- **Diagnostics:** Show live local request, handler, and issue diagnostics in
+  the interactive TUI. Diagnostics are never served on an HTTP protocol
+  listener; supervised `serve` processes use their local access and error
+  logs. The optional health and metrics sidecar uses its own HTTP listener,
+  disabled by default, with a required explicit port when enabled. Configure
+  it with `daemon.sidecar.enabled`, `daemon.sidecar.address`,
+  `daemon.sidecar.port`, and per-service bearer tokens under
+  `daemon.sidecar.token.prometheus`, `daemon.sidecar.token.grafana`, and
+  `daemon.sidecar.token.loki`. Its listener and token checks are separate
+  from the HTTP protocol listener; health is unauthenticated and each metrics
+  service has its own bearer token.
 - **Configuration:** Combine built-in defaults, global configuration,
   project-specific configuration, environment variables, and CLI overrides.
   A running server reloads supported configuration changes.
@@ -66,11 +76,14 @@ TLS uses RFC 8446. It does not define a proprietary wire protocol.
 
 **Data models:**
 - **Server configuration:** Listener address and port, project root, logging,
-  TLS, static-file behavior, script handlers, security headers, and proxy
-  settings. Configuration is local YAML.
+  TLS, static-file behavior, script handlers, security headers, proxy
+  settings, `daemon.shutdown_timeout`, and optional `daemon.sidecar` settings
+  (`enabled`, `address`, required `port`, and service tokens). Configuration
+  is local YAML.
 - **Request records:** Timestamp, method, path, handler, status, and applicable
-  request metadata used for access logs and the diagnostics view. These remain
-  local to the running server.
+  request metadata used for access logs and the TUI diagnostics view. These
+  remain local to the running server and are passed to the parent TUI over the
+  managed child's standard-output pipe.
 - **TLS material:** Certificates and private keys used by the listener. Private
   keys are local files and are not logged or transmitted except as required by
   the ACME protocol.
@@ -79,19 +92,21 @@ TLS uses RFC 8446. It does not define a proprietary wire protocol.
 - **Preview a project:** Start cashttpd in a project directory or name a root
   with `--dir`; it binds a local development port and serves the content.
 - **Run as a service process:** Use `cashttpd serve`; it stays in the
-  foreground for an external supervisor and shuts down on termination signals.
+  foreground for an external supervisor, reloads config and TLS certificates
+  on SIGHUP, reopens logs on SIGUSR1, and drains active requests on SIGTERM or
+  SIGINT.
 - **Configure a project:** Supply CLI, environment, global YAML, or project YAML
   settings; higher-precedence sources override lower-precedence sources.
-- **Inspect behavior:** Open `/server-info` or review local access and error
-  logs.
+- **Inspect behavior:** Press `d` in the interactive TUI to open live server
+  diagnostics, or review local access and error logs for a supervised `serve`
+  process.
 - **Proxy a framework:** Start with a project containing a supported framework
   or configure an upstream; requests for the configured project are relayed to
   that development server.
 
 **Business rules:**
-- The default is a local development listener on an available port in the
-  59000–59999 range. This deliberate local-preview behavior overrides PART 14's
-  IANA protocol-port default; an explicit address or port can be configured.
+- The default is a dual-stack listener on the IANA HTTP port 80, or HTTPS
+  port 443 when TLS is enabled. An explicit address or port can be configured.
 - The server runs in the foreground and never daemonizes itself.
 - HTTP/3 is available only when TLS is enabled.
 - Filesystem paths requested by clients must remain within the configured
@@ -105,8 +120,9 @@ TLS uses RFC 8446. It does not define a proprietary wire protocol.
 - CLI and TUI are supported on the project's Linux, Windows, and macOS release
   targets. The TUI requires an interactive capable terminal; otherwise the
   application uses CLI output.
-- Network listeners support IPv4 and IPv6 when available. Local preview binds
-  are the default; non-local exposure requires explicit configuration.
+- The default listener accepts IPv4 and IPv6. An explicit address can narrow
+  the bind; the default dual-stack wildcard is intended for local development
+  and preview, not production hosting.
 - Script execution depends on interpreters installed in the runtime
   environment.
 

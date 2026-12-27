@@ -261,11 +261,13 @@ The deliverable for each supported target is **one statically linked binary** th
 
 **Rules:**
 - No `glibc` runtime dependency on Linux release artifacts — musl by default. BSD release artifacts use the platform's native libc and are statically linked where the platform allows.
+- A BSD artifact may link the base system libc dynamically where the build environment has no static libraries for it; the static rule is about third-party libraries. It is cross-compiled in the Docker image when the image can link the target, and otherwise built and tested inside a QEMU/KVM guest of that BSD, the one toolchain environment allowed besides Docker, never on the host
 - No third-party `.so` / `.dylib` / `.dll` shipped alongside the binary
 - The static check, for every release target: On Linux musl, `readelf -d` shows no `NEEDED` entry and `readelf -l` shows no interpreter (a `static-pie` or statically linked ELF). A Windows executable imports only system DLLs (`KERNEL32`, `ADVAPI32`, `bcrypt`, `ntdll` and the `api-ms-win-*` Universal CRT forwarders), never a mingw runtime DLL or a third-party DLL. macOS and BSD follow the platform lines of the single-static-binary rule. A crate that vendors C is allowed when the release binary of every target passes this check; it was verified in `casjaysdev/rust:latest` for `rustls` with `aws-lc-rs` and `prefer-post-quantum` (`x86_64-unknown-linux-musl` static-pie, `aarch64-unknown-linux-musl` statically linked through `cargo zigbuild`, `x86_64-pc-windows-gnu` with system DLLs only; `aarch64-pc-windows-gnullvm` with system DLLs only).
 - No `LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, or wrapper-script tricks to find runtime libs
 - `cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl` inside the Docker image MUST produce a binary that passes a "no unexpected dynamic deps" check (`ldd`, `otool -L`, `dumpbin /dependents`) appropriate to the target
 - X11 and Wayland are runtime-discovered display sockets, not link-time dependencies — see "X11 AND Wayland Are Both Required"
+- The GUI is not part of these static artifacts: it is the separate `gui` artifact ("GUI Build Separation")
 - Plugin systems, `dlopen` of arbitrary user code, and runtime extension loading from disk are forbidden unless IDEA.md explicitly defines a hardened plugin contract
 
 ## ⚠️ CRITICAL: Self-Contained Assets
@@ -425,7 +427,7 @@ Getting code correct on the first try is much harder than iterating with feedbac
 
 **Host files are never written, replaced or deleted (NON-NEGOTIABLE).** No AI action, script, test or build step creates, overwrites, moves or deletes a file under a system path: `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/etc`, `/var`, `/opt` or `/boot` (on current systems `/bin`, `/sbin` and `/lib` are symlinks into `/usr`, so a write to `/bin/x` replaces `/usr/bin/x`). Outside the project directory and the project temp tree (`${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/`) nothing is written unless the task names that path; the product's own install on a person's machine is its install path, never AI or development work. A test that needs a fake command (`uname`, `curl`, `git`, a mock server) writes it ONLY into a directory it created with `mktemp -d` under the project temp tree, puts that directory first on `PATH` for the child process alone, and removes it on exit. Every such script starts with `set -u` and checks the directory before its first write: it is non-empty, it is an existing directory, and its resolved path (`realpath`) lies under the project temp tree, never `/`, `/usr`, `/bin` or `/etc`; a failed check aborts before any write. A system file reported as modified (`rpm -V`, `dpkg -V`) is reported to the user at once and never repaired silently.
 
-**Definition of done:** a unit of work is done only when it is committed and pushed, never when files are merely edited. The main instance (an instance started as an agent included) reviews the full diff, runs all project-defined local test and lint/quality gates for every unit of work before any commit, regardless of task type or files changed (CI filters and `[skip ci]` only affect provider workflows and never waive local gates), makes `TODO.AI.md` true, writes and re-reads `COMMIT_MESS`, runs `gitcommit` after the branch gate passes, and checks that the push succeeded and, if CI ran, that it is green (a filtered or skipped workflow never replaces the local gates). A subagent's report is a hand-back: the main instance runs these steps right after it, without waiting for the user. It stops earlier ONLY for a failed branch gate, a gate or hook it cannot fix (reported with the check, its output and what was tried; a hook block is never bypassed automatically), a decision only the user can make (one specific question), an explicit wait or approval rule, or a destructive action needing confirmation, and it names the reason. It never ends at "edits finished" or with a message telling the user to commit.
+**Definition of done:** a unit of work is done only when it is committed and pushed, never when files are merely edited. In a project directory with no Git metadata (no `.git`), nothing can be committed or pushed: the work is done when the same review, gates and `TODO.AI.md` update pass, and the report says nothing was committed because the directory is not a Git checkout. No git command, `git init` included, is run there. The main instance (an instance started as an agent included) reviews the full diff, runs all project-defined local test and lint/quality gates for every unit of work before any commit, regardless of task type or files changed (CI filters and `[skip ci]` only affect provider workflows and never waive local gates), makes `TODO.AI.md` true, writes and re-reads `COMMIT_MESS`, runs `gitcommit` after the branch gate passes, and checks that the push succeeded and, if CI ran, that it is green (a filtered or skipped workflow never replaces the local gates). A subagent's report is a hand-back: the main instance runs these steps right after it, without waiting for the user. It stops earlier ONLY for a failed branch gate, a gate or hook it cannot fix (reported with the check, its output and what was tried; a hook block is never bypassed automatically), a decision only the user can make (one specific question), an explicit wait or approval rule, or a destructive action needing confirmation, and it names the reason. It never ends at "edits finished" or with a message telling the user to commit.
 
 **Who commits:** only the main session runs `gitcommit` or writes `COMMIT_MESS`. Agents and subagents never commit or push, never write `COMMIT_MESS`, and never run `make`, tests, lint or any gate — they edit their scoped files and report back; the main session reviews the full diff, runs the gates once and commits.
 
@@ -613,6 +615,7 @@ Choose GUI when **all** are true:
 - the process is **not** running in SSH/MOSH/remote-shell style contexts
 - a desktop/session display stack is available
 - the invocation is interactive enough for windowed UX
+- `TERM` is not `dumb`: a dumb terminal gets no automatic GUI (an explicit GUI request still forces it)
 
 **Treat these as remote-shell / non-local GUI blockers:**
 - `SSH_CONNECTION`, `SSH_CLIENT`, `SSH_TTY`
@@ -643,7 +646,7 @@ Choose TUI when GUI is not selected and **all** are true:
 - `TERM=dumb`
 - stdout or stdin is not a TTY
 - `CI=true` or similar automation context
-- `NO_COLOR=1` or another plain-output requirement **when the TUI depends on color/alternate-screen/cursor control**
+- a non-empty `NO_COLOR` or another plain-output requirement **when the TUI depends on color/alternate-screen/cursor control**
 - explicit `--plain`, `--json`, `--quiet`, or script-oriented modes
 
 ### CLI
@@ -684,7 +687,7 @@ pub fn detect_ui_mode(env: &Env, caps: &Capabilities) -> UiMode {
         || caps.local_windows_session
         || caps.local_macos_session;
 
-    if caps.gui_supported && !remote_shell && display_available && caps.interactive_launch {
+    if caps.gui_supported && !env.is("TERM", "dumb") && !remote_shell && display_available && caps.interactive_launch {
         return UiMode::Gui;
     }
 
@@ -692,7 +695,7 @@ pub fn detect_ui_mode(env: &Env, caps: &Capabilities) -> UiMode {
         || !caps.stdout_tty
         || env.is("TERM", "dumb")
         || env.truthy("CI")
-        || (env.truthy("NO_COLOR") && caps.tui_requires_formatting)
+        || (env.non_empty("NO_COLOR") && caps.tui_requires_formatting)
         || caps.machine_output_requested;
 
     if caps.tui_supported && !plain_or_noninteractive {
@@ -874,10 +877,10 @@ This is the recommended starting point for satisfying common application needs w
 | Image decoding | `image`, `kamadak-exif`, `zune-image` | `libjpeg-sys`, `libpng-sys` |
 | TUI | `ratatui` + `crossterm` (pure Rust on Windows / Unix) | `ncurses-rs` (links system ncurses) |
 | Clipboard | `arboard` (pure-Rust on Linux via `x11rb` + Wayland data-device protocol; native APIs on macOS / Windows) | `clipboard` crate variants that link `libxcb` / GTK |
-| Desktop notifications | `notify-rust` (pure-Rust D-Bus on Linux/BSD; native APIs on macOS / Windows) | `libnotify-sys` |
+| Desktop notifications | `notify-rust` on Linux / BSD (pure-Rust D-Bus) and Windows; `osascript` (`display notification`) on macOS | `libnotify-sys`; `notify-rust` on macOS (compiles Objective-C) |
 | File / save / open dialogs | `rfd` configured with the pure-Rust XDG portal backend on Linux | GTK-based `rfd` backend, `tinyfiledialogs-sys` |
-| Theme detection | `dark-light` (pure Rust) | system polling that links GUI C libs |
-| Secrets storage | `secret-service` (Linux/BSD freedesktop Secret Service via D-Bus), `security-framework` (Apple), `windows`/`windows-sys` (Windows) | `libsecret`, `libgnome-keyring`, `kwallet`, `keytar` |
+| Theme detection | Linux / BSD: the freedesktop settings portal (`org.freedesktop.appearance` `color-scheme`) read through `zbus` 6.9 or newer; Windows: the registry through `windows-sys`; macOS: `defaults read -g AppleInterfaceStyle` | `dark-light`, `mundy` (both pull `zbus` 5, RUSTSEC-2026-0724), system polling that links GUI C libs |
+| Secrets storage | `secret-service` 6 or newer (Linux/BSD freedesktop Secret Service via D-Bus, on `zbus` 6.9 or newer), `security-framework` (Apple), `windows`/`windows-sys` (Windows) | `libsecret`, `libgnome-keyring`, `kwallet`, `keytar` |
 | Local SQL | accept `rusqlite` with the `bundled` feature (statically vendors SQLite C, IDEA.md exception); evaluate `limbo` once stable for a fully Rust SQLite-compatible engine | `libsqlite3-sys` linking system SQLite |
 | Networking primitives | `tokio` / `async-std` / std `net` types | — |
 | Process / IPC | `interprocess` (cross-platform Unix-socket / named-pipe abstraction in pure Rust) | C-linked IPC bindings |
@@ -1068,6 +1071,22 @@ The `assets/` directory in the repo holds source files (fonts, icons, default th
 
 **Operator-side install (the fourth exception).** `--service --install` (PART 4) and the packages and installers (PART 5) place the binary at the service path (`/usr/local/bin/{project_name}`) on the machine that will run it. That is the operator's action on their own system: AI sessions and development workflows never run it on the development machine, and the rules above stay in force there.
 
+## GUI Build Separation
+
+**A GUI loads the platform's graphics libraries at run time, which a static binary cannot do on Linux, so the GUI is compiled out of every default build.** This is the one exception to "Single Static Binary".
+
+| Artifact | Contents |
+|----------|----------|
+| `{project_name}-{os}-{arch}` | Built without the `gui` cargo feature: static, CLI and TUI; a forced GUI mode reports `gui_unavailable` and never degrades |
+| `{project_name}-gui-{os}-{arch}` | The same program with the GUI, built with `--features gui` for Linux (`{arch}-unknown-linux-gnu` through `cargo zigbuild`, dynamically linked), macOS and Windows only, never BSD |
+
+- Every release job and every release target of the Makefile that builds the default artifact also builds the GUI artifact when GUI code exists, and uploads it beside the default one with the same checksums
+- A project whose IDEA.md declares the GUI as its only surface ships the GUI artifact as its deliverable
+- Linux: a crate that would link a system library at build time is used in its run-time loading mode (for Slint's `fontique`, the `fontconfig-dlopen` feature); nothing is linked at build time
+- Windows: `x86_64-pc-windows-gnu` GUI builds use `cargo build` (the MinGW linker has the DirectX libraries), `aarch64-pc-windows-gnullvm` uses `cargo zigbuild` (the toolchain image provides them)
+- GUI packaging (MSI, DMG, AppImage, deb, rpm) wraps the GUI artifact
+- An update never replaces one artifact with the other
+
 ## Release Artifacts
 
 - Primary binary follows the naming schema `{project_name}-{platform}-{arch}{.ext}` defined in PART 2 → "Binary Model" — single statically linked file, `-musl`/vendor/ABI tokens stripped
@@ -1077,7 +1096,7 @@ The `assets/` directory in the repo holds source files (fonts, icons, default th
 - Include two aggregate checksum files covering every other published asset — `sha256.txt` (SHA-256) and `sha512.txt` (SHA-512), standard `{hash}  {filename}` format — uploaded as release assets; neither manifest is included in either list, and both use the same pre-captured asset list; never per-artifact sidecar files
 - Include release notes that describe actual changes
 - Include an SBOM (always — generated via `cargo-cyclonedx`; see PART 10 → "Suggested CI Steps" for the invocation, PART 11 → "Required Tooling" for the tool pin). Include provenance/attestation via `actions/attest-build-provenance` when the release platform supports it; always set `provenance: false` on `docker/build-push-action` steps
-- If GUI packaging exists (MSI, DMG, AppImage, deb, rpm, etc.), the package wraps the same single static binary plus desktop integration metadata; package metadata lives in `packaging/`
+- If GUI packaging exists (MSI, DMG, AppImage, deb, rpm, etc.), the package wraps the GUI artifact ("GUI Build Separation"), or the static binary for a package without a GUI, plus desktop integration metadata; package metadata lives in `packaging/`
 
 ## Docker Rule
 
@@ -1112,6 +1131,7 @@ docker/
 - Cross-compile linker: `mingw-w64-gcc` (Windows GNU), `zig` (cargo-zigbuild), `binaryen` (WASM optimisation)
 - `perf` — Linux performance counters, required by `flamegraph`/`samply` for profiling
 - Cross-compile targets: musl Linux (x86_64, aarch64, i686, armv7, riscv64), glibc Linux (x86_64, aarch64, i686, armv7, arm, riscv64, ppc64le, s390x), Windows GNU (x86_64, i686, aarch64), macOS (x86_64, aarch64), FreeBSD, WebAssembly (wasm32-unknown-unknown, wasip1, wasip2, emscripten), embedded ARM/RISC-V, Android (aarch64)
+- macOS targets link against the image's hand-written stub frameworks at `SDKROOT` (`AppKit`, `ApplicationServices`, `Carbon`, `CoreFoundation`, `CoreGraphics`, `CoreText`, `CoreVideo`, `Foundation`, `IOKit`, `Metal`, `OpenDirectory`, `OpenGL`, `QuartzCore`, `Security`, `SystemConfiguration`, `libobjc`). No Apple SDK is downloaded, copied or needed. A stub lists only the symbols the allowed crates link: a missing framework or symbol is added to the toolchain image, never to the project. A crate that compiles Objective-C cannot build, because there are no Apple headers
 - `cargo-audit`, `cargo-deny`, `cargo-tarpaulin`, `cargo-llvm-cov`, `grcov` — security and coverage
 - `cargo-nextest`, `cargo-make`, `just` — testing and task runners
 - `cargo-zigbuild`, `cross`, `cargo-ndk` — cross-compilation runners
@@ -1686,7 +1706,7 @@ When `NO_COLOR` is set and non-empty, disable all ANSI color and emoji output: p
 | local desktop with display | allowed | fallback | fallback |
 | SSH with TTY | no auto-GUI | allowed if terminal capable | fallback |
 | `TERM=dumb` | no auto-GUI | avoid | use CLI |
-| `NO_COLOR=1` | GUI unaffected unless project says otherwise | avoid color-dependent TUI | prefer CLI/plain |
+| `NO_COLOR` non-empty | GUI unaffected unless project says otherwise | avoid color-dependent TUI | prefer CLI/plain |
 | stdout piped | avoid GUI | avoid TUI | use CLI |
 
 ### Color Enablement Precedence
@@ -1963,7 +1983,7 @@ Note the process still terminates via the platform's abort signal (exit code `13
 
 ## Directory Naming
 
-**Plural** — all directories use plural names (`handlers/`, `models/`, `routes/`, `utils/`). Rust module directories follow the same rule — `src/handlers/mod.rs` not `src/handler/mod.rs`. Tooling dirs are also plural (`scripts/`, `tests/`, `completions/`).
+**Plural** — all directories use plural names (`handlers/`, `models/`, `routes/`, `utils/`). Rust module directories follow the same rule — `src/handlers/mod.rs` not `src/handler/mod.rs`. Tooling dirs are also plural (`scripts/`, `tests/`, `completions/`). Fixed exceptions, as in the layouts: a directory named for one subsystem or surface keeps its singular name (`app/`, `cli/`, `client/`, `config/`, `gui/`, `platform/`, `server/`, `tui/`, `ui/`, `vendor/` and the like); a directory that holds many items of one kind is plural.
 
 ## Performance Rules
 
@@ -1985,7 +2005,7 @@ Note the process still terminates via the platform's abort signal (exit code `13
 - Validate all untrusted input
 - Prefer safe Rust and audited crates
 - Use `rustls` for TLS. On macOS and Windows, the platform-native TLS APIs (`security-framework` on Apple, Schannel via `windows`/`windows-sys` on Windows) are also acceptable since they reach the OS through Apple frameworks / Windows system DLLs that are already in our allowed runtime set. On Linux/BSD, do **not** fall back to GnuTLS or system OpenSSL — they would require a `*-sys` exception per PART 0, and `rustls` covers the use case
-- **Post-quantum key exchange:** enable `rustls` with the `aws-lc-rs` provider and its `prefer-post-quantum` feature (`X25519MLKEM768` first, classical groups after it) on every listener and every outbound client. The `ring` provider has no ML-KEM and `rustls` has deprecated it; `aws-lc-rs` (pre-granted above) vendors C, which is allowed because every release target still passes the static check. Every crate that brings its own TLS uses the same provider (`reqwest` 0.13 with `rustls-no-provider`, the app installing the provider once at start with `rustls::crypto::aws_lc_rs::default_provider().install_default()`), so `cargo tree -i ring` prints nothing. The project never removes the hybrid group from a configuration that has it. Symmetric keys and hash outputs are 256-bit (AES-256-GCM, SHA-256), which keeps about 128 bits against a quantum attacker, so they stay and no 128-bit key is used for anything that must last. A stored or signed object names its algorithm so it can change later, and a post-quantum algorithm is used as a hybrid with the classical one. A test starts a listener, connects with a client that offers `X25519MLKEM768` and asserts that group is negotiated, a client offering only classical groups still connects, and the static check runs on the release binary (the "Post-Quantum Readiness" section of the server templates).
+- **Post-quantum key exchange:** enable `rustls` with the `aws-lc-rs` provider and its `prefer-post-quantum` feature (`X25519MLKEM768` first, classical groups after it) on every listener and every outbound client. The `ring` provider has no ML-KEM and `rustls` has deprecated it; `aws-lc-rs` (pre-granted above) vendors C, which is allowed because every release target still passes the static check. Every crate that brings its own TLS uses the same provider (`reqwest` 0.12 with `rustls-tls-webpki-roots-no-provider`, as the HTTP client row says, the app installing the provider once at start with `rustls::crypto::aws_lc_rs::default_provider().install_default()`), so `cargo tree -i ring` prints nothing. The project never removes the hybrid group from a configuration that has it. Symmetric keys and hash outputs are 256-bit (AES-256-GCM, SHA-256), which keeps about 128 bits against a quantum attacker, so they stay and no 128-bit key is used for anything that must last. A stored or signed object names its algorithm so it can change later, and a post-quantum algorithm is used as a hybrid with the classical one. A test starts a listener, connects with a client that offers `X25519MLKEM768` and asserts that group is negotiated, a client offering only classical groups still connects, and the static check runs on the release binary (the "Post-Quantum Readiness" section of the server templates).
 - Use `secrecy` for in-memory secret handling
 - For OS-level secret storage, use pure-Rust crates that speak the platform protocol directly: `secret-service` (Linux/BSD freedesktop Secret Service over D-Bus), the `security-framework` Rust binding to Apple frameworks (counts as an Apple-frameworks dependency, not third-party C), and the `windows` / `windows-sys` crates for Windows DPAPI / Credential Manager. Do **not** link to `libsecret` / `libgnome-keyring` / `kwallet` directly — those would be `*-sys` C deps and would need an IDEA.md exception per PART 0 → "Rust-Only Application"
 
@@ -2017,6 +2037,7 @@ Plugin downloads are an additional case and apply only when IDEA.md defines a ha
 - Renovate only updates the SHA; the **runtime-still-supported** verification (e.g., node24 vs deprecated runtimes) remains a manual check on every SHA bump (PART 10 → "Third-party Action Pinning")
 - Security advisories are blockers until triaged
 - Run `cargo audit` as part of CI to catch known vulnerabilities
+- **Reviewed advisory exception:** an advisory with no fixed release reachable through a crate this document requires is listed in `deny.toml` `[advisories] ignore` and `.cargo/audit.toml` with its ID, the reason, the crate that pulls it in and a review date at most 180 days ahead; an expired date fails the gate. Known case: RUSTSEC-2026-0724 through `accesskit_unix` (`zbus` 5, no AccessKit release on `zbus` 6 yet: upstream issue 927) is listed only while `cargo tree -i zbus@5` shows no other path to it
 
 ## Telemetry Rule
 
@@ -2852,10 +2873,16 @@ allow = [
   "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later",
 ]
 # root certificate data only, never a blanket allow; LICENSE.md carries the agreement text
-exceptions = [{ crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] }]
+exceptions = [
+  { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+  # font data embedded by the GUI
+  { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+]
 ```
 
 An AGPL crate IDEA.md names gets its own per-crate entry in `exceptions`, never a blanket allow.
+
+**Embedded fonts.** `epaint_default_fonts` (the `default_fonts` of `egui`) is font data under `OFL-1.1` and `Ubuntu-font-1.0`. Both are allowed for that crate only, in `deny.toml` and in `about.toml` (`[epaint_default_fonts] accepted = [...]`); `LICENSE.md` carries their texts.
 
 ## License Compliance
 
@@ -2882,11 +2909,18 @@ The lists are in "Licensing Policy"; this section covers the tooling that enforc
 ```toml
 # deny.toml
 [licenses]
-exceptions = [{ crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] }]
+exceptions = [
+  { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+  # font data embedded by the GUI
+  { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+]
 
 # about.toml
 [webpki-roots]
 accepted = ["CDLA-Permissive-2.0"]
+
+[epaint_default_fonts]
+accepted = ["OFL-1.1", "Ubuntu-font-1.0"]
 ```
 
 ### IDEA.md Exception Path
@@ -3537,7 +3571,9 @@ daemon:
 | Rule | Detail |
 |------|--------|
 | **Disabled = no HTTP listener** | When `sidecar.enabled: false` (default), the daemon opens no HTTP socket at all |
-| **Same contract as the server specs** | When enabled, the sidecar serves `/server/healthz` and `/server/metrics/{service}` for `prometheus`, `grafana`, and `loki` with the exact JSON shapes, status semantics, and per-service bearer-token auth defined by the API/SERVER specifications. The Loki route returns only local sink delivery status and never proxies Loki queries or log pushes |
+| **Health route** | `GET /server/healthz`, no token: JSON `{"status": "healthy"|"degraded"|"unhealthy", "version": "...", "uptime": "...", "timestamp": "RFC 3339"}`; `200` for `healthy` and `degraded`, `503` for `unhealthy` |
+| **Metrics routes** | `GET /server/metrics/{service}`: `prometheus` is the text exposition of every metric, `grafana` an importable dashboard JSON covering those metrics, `loki` a JSON delivery status of the local Loki sink (`enabled`, `last_success`, `last_error`) with no log content, URL or credential. Another service name is `404` |
+| **Metrics auth** | Each service has its own bearer token (`daemon.sidecar.token.{service}`), generated on first start when unset, stored `0600` and compared in constant time; a missing or wrong token is `401`. The sidecar never proxies Loki queries or log pushes |
 | **Loopback bind** | `127.0.0.1` by default; binding a non-loopback address requires explicit config |
 | **Never on protocol sockets** | Health/metrics never ride the protocol listeners — even when the daemon's protocol is HTTP itself, the sidecar is a separate listener |
 
@@ -3560,9 +3596,9 @@ daemon:
 - [ ] All wire behavior traces to the declared RFCs; no invented commands, replies, or framing
 - [ ] `serve` runs foreground in CLI mode; no self-daemonization
 - [ ] SIGTERM drains gracefully within `shutdown_timeout`; SIGHUP reloads config/certs without dropping sessions; an invalid reload keeps the old config running
-- [ ] `--config-test` validates the config and exits 0/1
+- [ ] `--config-test` validates the config and exits 0 (valid) or 78 (invalid)
 - [ ] Privileged ports use bind-then-drop; the daemon never runs steady-state as root
 - [ ] IPv4+IPv6 listeners with IANA defaults, all configurable
-- [ ] Sidecar is OFF by default; when enabled it binds loopback and matches the server specs' healthz and `prometheus`, `grafana`, and `loki` metrics contracts
+- [ ] Sidecar is OFF by default; when enabled it binds loopback and matches the health and metrics contracts of "Health & Metrics Sidecar"
 - [ ] Transaction logs use the protocol's standard format; console is silent in normal operation
 - [ ] Interop smoke tests pass against real clients in Docker

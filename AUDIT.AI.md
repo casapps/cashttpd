@@ -1,38 +1,33 @@
 # Project Audit
 
-Started: 2026-12-26
+Started: 2026-12-27
 
 ## Pass 1: Security
 
+- [ ] The default log directory is now prepared before privilege drop and assigned to the service identity; the Docker default config root is `/tmp/config`. Verify generated TLS key readability and SIGHUP config/certificate reload as the service identity.
+
 ## Pass 2: Code Quality
-- [x] `src/uis/tui/mod.rs`: replaced the banner-only stub with the declared TUI surface.
-- [x] `src/configs/mod.rs` and log writers: parsed access/error `format` settings were unused — implemented text/JSON writers and escaping.
-- [x] `src/servers/info.rs`: removed the unsupported, unconstructible `MissingLanguageModule` taxonomy entry; missing executables are now classified as `MissingInterpreter`.
+
+- [ ] `src/servers/info.rs` contains an HTML dashboard renderer and dashboard-specific tests, and `src/servers/mod.rs` still serves it on the HTTP protocol listener. PART 14 prohibits that route, while PART 0 requires preserving its diagnostics function. Move the renderer/function to a compliant management surface and update its tests/docs.
 
 ## Pass 3: Logic
 
+- [ ] `Resolved` represents one listener (`src/configs/mod.rs:434–438`), `listen` defaults to `::1` (`src/configs/mod.rs:742–745`), and `bind_listener` binds one address (`src/servers/mod.rs:552–559`). This does not provide the AI.md PART 14 IPv4 + IPv6 dual-stack default and per-listener config (AI.md:3518–3523).
+- [ ] The daemon does not implement the optional health/metrics sidecar configuration or listener. Implement the exact health JSON/status, metrics routes, per-service generated token storage and constant-time bearer auth defined by current AI.md PART 14 (AI.md:3525–3552).
+- [x] `docker/docker-compose.test.yml` runs a curl client that fetches the fixture and asserts its body. The server health check and client assertion passed in a compose smoke run.
+- [ ] The existing `--shell` completion test checks only generated text substrings (`src/uis/cli/mod.rs:505–518`). AI.md PART 3 requires per-shell tests for both command/flag orders, offered flag values, scope, and duplicate suppression (AI.md:734–741).
+- [ ] The current `/server-info` route serves a dashboard on the HTTP protocol listener, violating PART 14 (AI.md:3443–3445). PART 0 (AI.md:117–124) requires preserving the diagnostics function on a different surface; move it and update the existing success test rather than deleting or weakening it.
+
 ## Pass 4: Documentation
-- [ ] Release metadata: Cargo and xtask remain at `0.1.0`; no `v1.0.0` release/tag exists.
+
+- [x] README lists the `CASHTTPD_*` config overrides and output environment variables; the generated third-party attribution block in `LICENSE.md` was regenerated and its drift check passed.
 
 ## Pass 5: Spec Compliance
-- [x] TUI: implemented the interactive surface and preference consumption.
-- [x] PART 7 output settings: theme/color/emoji settings are resolved and shared by UI consumers, including CLI color precedence.
-- [x] PART 10 provider parity: Jenkins now has the required image tag matrix and optional third-party mirror; provider mirrors and GitLab behavior were updated.
+
+- [ ] `src/servers/mod.rs` serves `/server-info` on the HTTP listener, which violates PART 14 while PART 0 requires preserving the function on a management surface (AI.md lines 117–124 and 3443–3445). TODO.AI.md tracks the required migration.
+- [ ] The PART 14 checklist is incomplete for dual-stack listeners, the sidecar, and real-client interop (AI.md:3518–3557); see the corresponding logic findings above.
+- [ ] `act --list -W` passed for the changed GitHub CI, release, and Docker workflows. Remote CI remains pending until the changes are pushed.
 
 ## Pass 6: Code Flow Trace
-- [ ] `docker/Dockerfile.dev` third-party image-copy path and all provider tag branches require workflow/provider validation in the primary session.
 
-## Completed
-- `--config-test`: invalid configuration now returns 78 (`EX_CONFIG`) and help documents that exit code.
-- Boolean parsing: added the shared PART 7 truthy/falsey parser and routed config, color, CLI, and `CI` handling through it.
-- Logging defaults: changed default rotation/retention to `weekly,50MB` / `none` per PART 7.
-- GitHub, Gitea, and Forgejo: separated image publication into byte-identical `docker.yml` mirrors, removed duplicate publishing jobs from CI/release, added stable/beta/main tags and 7-day artifact retention, and validated stable release tags.
-- GitLab: updated image tag selection and third-party mirroring; secret scanning now follows the PART 10 range/full-history results contract and shared exclusions.
-- Secret scanning: added `.github/trufflehog-exclude.txt` and passed it to GitHub-family, GitLab, and Jenkins scans.
-- `.htpasswd` compatibility limits: IDEA and README now name bcrypt, apr1/MD5-crypt, and `{SHA}` support and explicitly exclude crypt-DES.
-- `.htaccess` hostname sources: IDEA and README now explicitly state that only `all`, IP, and CIDR rules are supported; hostname sources are ignored.
-- Access and error log formats: implemented configured `text`/JSON rendering and log-field escaping; added focused formatter tests.
-- Missing script executable diagnostics: process-start `NotFound` errors are recorded as `MissingInterpreter`.
-- TUI: implemented the interactive foreground surface and shared theme/output preference consumption.
-- Static files: implemented RFC `multipart/byteranges` with bounded count and payload size, retained the single-range path, and added GET/HEAD and parser tests.
-- Compression: made the unknown-length bounded-memory fallback observable with `X-Cashttpd-Compression: skipped-unknown-length`, documented the behavior, and added a body-preservation test.
+- [ ] Verify platform path inputs (`HOME`, `USERPROFILE`, `AppData`, `LocalAppData`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`) and terminal inputs (`NO_COLOR`, `TERM`, `CI`, `COLORFGBG`, `COLORTERM`, `SHELL`) against the docs and container defaults.

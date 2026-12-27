@@ -3803,6 +3803,7 @@ THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRES
 - anstyle 1.0.15
 - clap 4.6.10
 - clap_builder 4.6.10
+- clap_complete 4.6.12
 - clap_lex 1.1.2
 - colorchoice 1.0.6
 - is_terminal_polyfill 1.70.2
