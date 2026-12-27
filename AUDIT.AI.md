@@ -2,10 +2,6 @@
 
 Started: 2026-12-27
 
-## Remaining Findings
-
-- **Provider CI:** The previous pushed commit passed GitHub CI, and its Docker publish was still active at the last check. The current uncommitted changes need to be committed, pushed, and checked remotely.
-
 ## Verified Areas
 
 - Diagnostics are available in the interactive TUI, and `/server-info` is no longer served on the HTTP protocol listener.
@@ -14,3 +10,4 @@ Started: 2026-12-27
 - Sidecar SIGHUP reload decisions, token replacement without listener rebinding, and preservation after an invalid bind have focused unit coverage.
 - `tests/run-interop.sh` builds the Compose runtime image, verifies TLS key ownership and readability as UID 8877, exercises HTTP and sidecar routes, and makes TLS requests before and after SIGHUP using `openssl s_client`.
 - README and IDEA document the TUI diagnostics and sidecar behavior; the generated license region matches `cargo-about` output after the CI normalization.
+- GitHub CI and Docker publishing passed for commit `5df19405da3afa37a1176afdd53cf46482a930e5`.
