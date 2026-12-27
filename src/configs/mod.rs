@@ -1189,7 +1189,7 @@ mod tests {
             base_dir: Some(dir.clone()),
             ..Default::default()
         };
-        let resolved = load(&overrides, true).unwrap();
+        let resolved = load(&overrides, false).unwrap();
         assert_eq!(resolved.listen, "::");
         fs::remove_dir_all(&dir).ok();
     }
