@@ -5,6 +5,7 @@
 /// Dedicated non-root user/group name the binary creates and drops
 /// privileges to when started as root inside a container (AI.md PART 5
 /// "Container Runtime Rules" -> "Privilege drop, not Dockerfile users").
+#[cfg(unix)]
 pub const SERVICE_USER: &str = "cashttpd";
 
 /// If running as root (uid 0) on Unix, create `SERVICE_USER`'s dedicated
@@ -13,7 +14,7 @@ pub const SERVICE_USER: &str = "cashttpd";
 /// privilege drop only applies to the root-started-in-container case.
 #[cfg(unix)]
 pub fn drop_privileges_if_root() -> std::io::Result<()> {
-    use nix::unistd::{setgid, setuid, Uid};
+    use nix::unistd::{Uid, setgid, setuid};
 
     if !Uid::effective().is_root() {
         return Ok(());
@@ -27,15 +28,35 @@ pub fn drop_privileges_if_root() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Create the log directory before dropping privileges. The default runtime
+/// directory is owned by the service account in containers; an explicitly
+/// configured directory keeps its existing ownership and permissions.
+#[cfg(unix)]
+pub fn prepare_log_dir(path: &std::path::Path, is_default: bool) -> std::io::Result<()> {
+    use nix::unistd::{Gid, Uid, chown};
+
+    std::fs::create_dir_all(path)?;
+    if is_default && nix::unistd::Uid::effective().is_root() {
+        let _ = ensure_service_account()?;
+        chown(path, Some(Uid::from_raw(8877)), Some(Gid::from_raw(8877)))
+            .map_err(std::io::Error::from)?;
+    }
+    Ok(())
+}
+
 #[cfg(not(unix))]
 pub fn drop_privileges_if_root() -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg(not(unix))]
+pub fn prepare_log_dir(path: &std::path::Path, _is_default: bool) -> std::io::Result<()> {
+    std::fs::create_dir_all(path)
+}
+
 /// Honestly-scoped, human-readable summary of what cashttpd actually does
-/// (and does not) to contain a served request, for display on the
-/// `/server-info` dashboard (IDEA.md "`/server-info` diagnostics dashboard"
-/// — "sandboxing/child-lifecycle posture"). Only describes capability that
+/// (and does not) to contain a served request, for internal diagnostics and
+/// error reporting. Only describes capability that
 /// genuinely exists elsewhere in this codebase (`drop_privileges_if_root`)
 /// — never overstates protection that isn't implemented, such as
 /// process-tree isolation, cgroup/rlimit containment, or a seccomp filter,

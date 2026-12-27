@@ -9,6 +9,7 @@ pipeline {
     environment {
         RUST_IMAGE = 'casjaysdev/rust:latest'
         PROJECT_NAME = "${env.JOB_NAME.tokenize('/').last()}"
+        GIT_CREDENTIALS_ID = 'github-token'
     }
 
     stages {
@@ -104,7 +105,14 @@ pipeline {
                     steps {
                         script {
                             docker.image('trufflesecurity/trufflehog:latest').inside('--entrypoint=""') {
-                                sh 'trufflehog git file://. --since-commit "$GIT_PREVIOUS_COMMIT" --to-commit "$GIT_COMMIT" --only-verified --fail'
+                                sh '''
+                                    set -eu
+                                    if [ -n "${GIT_PREVIOUS_COMMIT:-}" ]; then
+                                      trufflehog git file://. --since-commit "$GIT_PREVIOUS_COMMIT" --to-commit "$GIT_COMMIT" --results=verified,unknown --exclude-paths=.github/trufflehog-exclude.txt --fail
+                                    else
+                                      trufflehog git file://. --results=verified --exclude-paths=.github/trufflehog-exclude.txt --fail
+                                    fi
+                                '''
                             }
                         }
                     }
@@ -165,9 +173,136 @@ pipeline {
             }
         }
 
+        stage('Docker') {
+            when {
+                anyOf {
+                    branch 'main'
+                    tag pattern: '^[vV]?[0-9]+\\.[0-9]+\\.[0-9]+(-beta)?$', comparator: 'REGEXP'
+                }
+            }
+            steps {
+                script {
+                    def runPublish = {
+                        withCredentials([string(credentialsId: env.GIT_CREDENTIALS_ID, variable: 'REGISTRY_TOKEN')]) {
+                    sh '''
+                        set -eu
+                        url="${GIT_URL%.git}"
+                        host="$(printf '%s' "$url" | sed -E 's#^[a-z]+://##; s#^[^@]*@##; s#[:/].*$##')"
+                        path="$(printf '%s' "$url" | sed -E 's#^[a-z]+://[^/]+/##; s#^[^:]+:##')"
+                        org="$(printf '%s' "${path%/*}" | tr '[:upper:]' '[:lower:]')"
+                        name="$(printf '%s' "${path##*/}" | tr '[:upper:]' '[:lower:]')"
+                        case "$host" in
+                          github.com) registry="ghcr.io" ;;
+                          *) registry="$host" ;;
+                        esac
+                        image="$registry/$org/$name"
+                        COMMIT_ID="$GIT_COMMIT"
+                        VERSION="$(printf %.7s "$COMMIT_ID")"
+                        tag_kind=main
+                        if [ -n "${TAG_NAME:-}" ]; then
+                          case "$TAG_NAME" in
+                            *-beta)
+                              if ! printf '%s\n' "$TAG_NAME" | grep -Eq '^[vV]?[0-9]+\.[0-9]+\.[0-9]+-beta$'; then
+                                echo "Invalid beta release tag: $TAG_NAME" >&2
+                                exit 1
+                              fi
+                              VERSION="${TAG_NAME#[vV]}"
+                              TAGS="$image:beta"
+                              tag_kind=beta
+                              ;;
+                            *)
+                              if ! printf '%s\n' "$TAG_NAME" | grep -Eq '^[vV]?[0-9]+\.[0-9]+\.[0-9]+$'; then
+                                echo "Invalid stable release tag: $TAG_NAME" >&2
+                                exit 1
+                              fi
+                              VERSION="${TAG_NAME#[vV]}"
+                              BUILD_EPOCH="$(date -u +%s)"
+                              YYMM="$(date -u -d "@$BUILD_EPOCH" +%y%m)"
+                              TAGS="$image:$VERSION,$image:latest,$image:$YYMM"
+                              tag_kind=stable
+                              ;;
+                          esac
+                        else
+                          TAGS="$image:$VERSION"
+                        fi
+                        BUILD_EPOCH="${BUILD_EPOCH:-$(date -u +%s)}"
+                        BUILD_DATE="$(date -u -d "@$BUILD_EPOCH" +%Y-%m-%dT%H:%M:%SZ)"
+                        printf '%s' "$REGISTRY_TOKEN" | docker login -u "$org" --password-stdin "$registry"
+                        docker run --rm --no-healthcheck --privileged \
+                          --name "${name}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                          --memory=8g --cpus=4 --cpu-shares=1024 \
+                          tonistiigi/binfmt:latest --install all
+                        docker buildx create --use --name "$name-builder" 2>/dev/null || docker buildx use "$name-builder"
+                        set --
+                        old_ifs="$IFS"
+                        IFS=,
+                        for image_tag in $TAGS; do
+                          set -- "$@" --tag "$image_tag"
+                        done
+                        IFS="$old_ifs"
+                        set -- "$@" \
+                          --annotation "index,manifest:org.opencontainers.image.vendor=$org" \
+                          --annotation "index,manifest:org.opencontainers.image.title=$name" \
+                          --annotation "index,manifest:org.opencontainers.image.source=$url" \
+                          --annotation "index,manifest:org.opencontainers.image.licenses=MIT" \
+                          --annotation "index,manifest:org.opencontainers.image.created=$BUILD_DATE" \
+                          --annotation "index,manifest:org.opencontainers.image.version=$VERSION" \
+                          --annotation "index,manifest:org.opencontainers.image.revision=$COMMIT_ID"
+                        docker buildx build --push -f docker/Dockerfile \
+                          --platform linux/amd64,linux/arm64 --provenance=false \
+                          --build-arg "VERSION=$VERSION" \
+                          --build-arg "BUILD_DATE=$BUILD_DATE" \
+                          --build-arg "BUILD_EPOCH=$BUILD_EPOCH" \
+                          --build-arg "COMMIT_ID=$COMMIT_ID" \
+                          --build-arg "PROJECT_ORG=$org" \
+                          --build-arg "PROJECT_NAME=$name" \
+                          "$@" .
+                        if [ -n "${DOCKER_USERNAME:-}" ]; then
+                          registry_third="${DOCKER_REGISTRY:-docker.io}"
+                          org_third="${DOCKER_ORG:-$DOCKER_USERNAME}"
+                          docker login -u "$DOCKER_USERNAME" --password-stdin "$registry_third" <<EOF
+                        $DOCKER_TOKEN
+                        EOF
+                          destination="$(printf '%s' "$registry_third/$org_third/$name" | tr '[:upper:]' '[:lower:]')"
+                          old_ifs="$IFS"
+                          IFS=,
+                          for image_tag in $TAGS; do
+                            docker buildx imagetools create -t "$destination:${image_tag##*:}" "$image_tag"
+                          done
+                          IFS="$old_ifs"
+                        fi
+                        if [ "$tag_kind" = main ] && [ -f docker/Dockerfile.dev ]; then
+                          docker buildx build --push -f docker/Dockerfile.dev \
+                            --platform linux/amd64,linux/arm64 --provenance=false \
+                            --build-arg "VERSION=$VERSION" \
+                            --build-arg "BUILD_DATE=$BUILD_DATE" \
+                            --build-arg "BUILD_EPOCH=$BUILD_EPOCH" \
+                            --build-arg "COMMIT_ID=$COMMIT_ID" \
+                            --build-arg "PROJECT_ORG=$org" \
+                            --build-arg "PROJECT_NAME=$name" \
+                            --tag "$image:devel" .
+                          if [ -n "${DOCKER_USERNAME:-}" ]; then
+                            destination="$(printf '%s' "${DOCKER_REGISTRY:-docker.io}/${DOCKER_ORG:-$DOCKER_USERNAME}/$name" | tr '[:upper:]' '[:lower:]')"
+                            docker buildx imagetools create -t "$destination:devel" "$image:devel"
+                          fi
+                        fi
+                    '''
+                        }
+                    }
+                    if (env.DOCKER_USERNAME?.trim()) {
+                        withCredentials([string(credentialsId: 'DOCKER_TOKEN', variable: 'DOCKER_TOKEN')]) {
+                            runPublish()
+                        }
+                    } else {
+                        runPublish()
+                    }
+                }
+            }
+        }
+
         stage('Release') {
             when {
-                tag 'v*'
+                tag pattern: '^[vV]?[0-9]+\\.[0-9]+\\.[0-9]+$', comparator: 'REGEXP'
             }
             stages {
                 stage('Build Targets') {
@@ -281,84 +416,7 @@ pipeline {
                         archiveArtifacts artifacts: "binaries/${PROJECT_NAME}-bom.json,binaries/sha256.txt,binaries/sha512.txt", fingerprint: true
                     }
                 }
-                stage('Publish Image') {
-                    steps {
-                        // Requires a Jenkins username/password credential with id
-                        // `container-registry` holding a token for the registry
-                        // derived from GIT_URL (see docker/README.md).
-                        withCredentials([usernamePassword(credentialsId: 'container-registry',
-                                                          usernameVariable: 'REGISTRY_USER',
-                                                          passwordVariable: 'REGISTRY_TOKEN')]) {
-                            // No hardcoded org, project name, or registry value
-                            // (AI.md PART 5 "Portability Rule") — org/name/host are
-                            // parsed from GIT_URL so a fork keeps working. All image
-                            // metadata is applied as OCI annotations on the manifest
-                            // index, never as LABEL blocks (AI.md PART 5 "OCI
-                            // Annotations (No LABEL Policy)").
-                            sh '''
-                                set -eu
-                                url="${GIT_URL%.git}"
-                                host="$(printf '%s' "$url" | sed -E 's#^[a-z]+://##; s#^[^@]*@##; s#[:/].*$##')"
-                                path="$(printf '%s' "$url" | sed -E 's#^[a-z]+://[^/]+/##; s#^[^:]+:##')"
-                                org="$(printf '%s' "${path%/*}" | tr '[:upper:]' '[:lower:]')"
-                                name="$(printf '%s' "${path##*/}" | tr '[:upper:]' '[:lower:]')"
-                                case "$host" in
-                                  github.com) registry="ghcr.io" ;;
-                                  *)          registry="$host" ;;
-                                esac
-                                image="$registry/$org/$name"
 
-                                VERSION="${TAG_NAME:-devel}"
-                                case "$VERSION" in v*|V*) VERSION="${VERSION#?}" ;; esac
-
-                                BUILD_EPOCH="$(date -u +%s)"
-                                BUILD_DATE="$(date -u -d "@$BUILD_EPOCH" +%Y-%m-%dT%H:%M:%SZ)"
-
-                                printf '%s' "$REGISTRY_TOKEN" | docker login -u "$REGISTRY_USER" --password-stdin "$registry"
-                                # Privileged mode registers QEMU interpreters for this multi-architecture build.
-                                PROJECT_NAME="$name"
-                                PROJECT_IMAGE="tonistiigi/binfmt:latest"
-                                docker run --rm --no-healthcheck --privileged \
-                                  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
-                                  --memory=8g --cpus=4 --cpu-shares=1024 \
-                                  "$PROJECT_IMAGE" --install all
-                                docker buildx create --use --name "$name-builder" 2>/dev/null || true
-
-                                set -- \
-                                  --annotation "index,manifest:maintainer=$org <$org@casjay.pro>" \
-                                  --annotation "index,manifest:org.opencontainers.image.vendor=$org" \
-                                  --annotation "index,manifest:org.opencontainers.image.authors=$org" \
-                                  --annotation "index,manifest:org.opencontainers.image.title=$name" \
-                                  --annotation "index,manifest:org.opencontainers.image.base.name=$name" \
-                                  --annotation "index,manifest:org.opencontainers.image.description=Containerized version of $name" \
-                                  --annotation "index,manifest:org.opencontainers.image.url=$url" \
-                                  --annotation "index,manifest:org.opencontainers.image.source=$url" \
-                                  --annotation "index,manifest:org.opencontainers.image.documentation=$url" \
-                                  --annotation "index,manifest:org.opencontainers.image.vcs-type=Git" \
-                                  --annotation "index,manifest:org.opencontainers.image.licenses=MIT" \
-                                  --annotation "index,manifest:org.opencontainers.image.created=$BUILD_DATE" \
-                                  --annotation "index,manifest:org.opencontainers.image.version=$VERSION" \
-                                  --annotation "index,manifest:org.opencontainers.image.schema-version=$VERSION" \
-                                  --annotation "index,manifest:org.opencontainers.image.revision=$GIT_COMMIT" \
-                                  --annotation "index,manifest:com.github.containers.toolbox=false"
-
-                                docker buildx build --push \
-                                  -f docker/Dockerfile \
-                                  --platform linux/amd64,linux/arm64 \
-                                  --provenance=false \
-                                  --build-arg "VERSION=$VERSION" \
-                                  --build-arg "BUILD_EPOCH=$BUILD_EPOCH" \
-                                  --build-arg "COMMIT_ID=$GIT_COMMIT" \
-                                  --build-arg "PROJECT_ORG=$org" \
-                                  --build-arg "PROJECT_NAME=$name" \
-                                  "$@" \
-                                  -t "$image:latest" \
-                                  -t "$image:$VERSION" \
-                                  .
-                            '''
-                        }
-                    }
-                }
             }
         }
     }

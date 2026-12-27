@@ -13,6 +13,7 @@ DOCKER_CPUS       ?= 2
 DOCKER_CPU_SHARES ?= 256
 DOCKER_TIMEOUT    ?= 3600
 CARGO_TARGET_MAX_MB ?= 40960
+COVERAGE_MINIMUM     ?= 60
 VERSION           ?= $(shell v=; [ -r release.txt ] && v=$$(tr -d '[:space:]' < release.txt); if [ -n "$$v" ]; then echo "$$v"; else git rev-parse --short=7 HEAD 2>/dev/null || echo devel; fi)
 COMMIT_ID         := $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo N/A)
 BUILD_EPOCH       := $(shell date -u +%s)
@@ -75,7 +76,7 @@ docker:
 
 test:
 	@mkdir -p "$(CARGO_CACHE)/registry" "$(CARGO_CACHE)/git" "$(CARGO_TARGET)"
-	$(CARGO_DOCKER) sh -c '{ [ "$$(du -sm "$(CARGO_TARGET)" | cut -f1)" -lt $(CARGO_TARGET_MAX_MB) ] || find "$(CARGO_TARGET)" -mindepth 1 -delete; } && cargo fmt --all --check && cargo test --workspace --all-features'
+	$(CARGO_DOCKER) sh -c '{ [ "$$(du -sm "$(CARGO_TARGET)" | cut -f1)" -lt $(CARGO_TARGET_MAX_MB) ] || find "$(CARGO_TARGET)" -mindepth 1 -delete; } && cargo fmt --all --check && RUST_TEST_THREADS=1 cargo llvm-cov --workspace --all-features --fail-under-lines $(COVERAGE_MINIMUM)'
 
 clean:
 	@mkdir -p "$(CARGO_CACHE)/registry" "$(CARGO_CACHE)/git" "$(CARGO_TARGET)"
@@ -86,6 +87,6 @@ help:
 	@echo "  build   Build the debug binary into the project temp directory"
 	@echo "  release Build static release binaries and aggregate checksums"
 	@echo "  docker  Build the local production image"
-	@echo "  test    Format check and run the workspace tests"
+	@echo "  test    Format check, run workspace tests, and enforce $(COVERAGE_MINIMUM)% coverage"
 	@echo "  clean   Remove this project's Cargo target artifacts"
 	@echo "  help    Show this list"

@@ -12,14 +12,19 @@
 //! files this module loads — `load()` itself is reused verbatim for each
 //! reload (see `config_paths` below for the path-derivation logic the
 //! watcher shares with it). This module covers load-time layering,
-//! autogeneration, and `--config-test` syntax validation.
+//! autogeneration, and full resolved-configuration validation for
+//! `--config-test`.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use serde_norway::Value;
+
+static WARNED_BOOLEAN_SETTINGS: OnceLock<Mutex<std::collections::BTreeSet<String>>> =
+    OnceLock::new();
 
 /// One raw YAML config layer (global or per-project) — every key optional
 /// so unset keys fall through to the next layer, per IDEA.md's precedence
@@ -43,6 +48,39 @@ pub struct Layer {
     pub proxy: ProxyLayer,
     pub logging_access: LogStreamLayer,
     pub logging_error: LogStreamLayer,
+    pub theme: Option<ThemePreference>,
+    pub output_color: Option<bool>,
+    pub output_emoji: Option<bool>,
+    pub shutdown_timeout_secs: Option<u64>,
+    pub sidecar: SidecarLayer,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct SidecarLayer {
+    pub enabled: Option<bool>,
+    pub address: Option<String>,
+    pub port: Option<u16>,
+    pub tokens: BTreeMap<String, String>,
+}
+
+/// Persisted UI theme preference from the user's configuration layer.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ThemePreference {
+    #[default]
+    Dark,
+    Light,
+    Auto,
+}
+
+impl ThemePreference {
+    fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "dark" => Some(Self::Dark),
+            "light" => Some(Self::Light),
+            "auto" => Some(Self::Auto),
+            _ => None,
+        }
+    }
 }
 
 /// The `cors` config key's two shapes (IDEA.md "Default security headers" →
@@ -76,8 +114,55 @@ pub struct LogStreamLayer {
 fn s(v: &Value, key: &str) -> Option<String> {
     v.get(key)?.as_str().map(str::to_string)
 }
-fn b(v: &Value, key: &str) -> Option<bool> {
-    v.get(key)?.as_bool()
+fn boolean_value(value: &Value) -> Option<bool> {
+    if let Some(value) = value.as_bool() {
+        crate::supports::env::parse_bool(if value { "true" } else { "false" })
+    } else if let Some(value) = value.as_str() {
+        crate::supports::env::parse_bool(value)
+    } else if let Some(value) = value.as_i64() {
+        crate::supports::env::parse_bool(&value.to_string())
+    } else if let Some(value) = value.as_u64() {
+        crate::supports::env::parse_bool(&value.to_string())
+    } else {
+        None
+    }
+}
+
+fn warn_unrecognized_config_value(setting: &str) {
+    let warned =
+        WARNED_BOOLEAN_SETTINGS.get_or_init(|| Mutex::new(std::collections::BTreeSet::new()));
+    if warned
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(setting.to_string())
+    {
+        eprintln!(
+            "warning: unrecognized configuration value for {setting}; using the next configuration source"
+        );
+    }
+}
+
+fn b(v: &Value, key: &str, setting: &str) -> Option<bool> {
+    let raw = v.get(key)?;
+    if raw.is_null() || raw.as_str().is_some_and(|value| value.trim().is_empty()) {
+        return None;
+    }
+    let value = boolean_value(raw);
+    if value.is_none() {
+        warn_unrecognized_config_value(setting);
+    }
+    value
+}
+fn theme_value(v: &Value, setting: &str) -> Option<ThemePreference> {
+    let raw = v.get("theme")?;
+    if raw.is_null() || raw.as_str().is_some_and(|value| value.trim().is_empty()) {
+        return None;
+    }
+    let parsed = raw.as_str().and_then(ThemePreference::parse);
+    if parsed.is_none() {
+        warn_unrecognized_config_value(setting);
+    }
+    parsed
 }
 fn u16_val(v: &Value, key: &str) -> Option<u16> {
     v.get(key)?.as_u64().and_then(|n| u16::try_from(n).ok())
@@ -120,24 +205,25 @@ fn str_list(v: &Value, key: &str) -> Option<Vec<String>> {
 
 fn cors_layer(v: &Value) -> Option<CorsLayer> {
     let raw = v.get("cors")?;
-    if raw.as_bool() == Some(false) {
-        return Some(CorsLayer::Disabled);
-    }
-    // `cors: true` is accepted as a synonym for "keep the permissive
-    // built-in set" so a config that spells the toggle out explicitly still
-    // parses, rather than being silently read as an empty override map.
-    if raw.as_bool() == Some(true) {
-        return Some(CorsLayer::Headers(BTreeMap::new()));
-    }
-    raw.as_mapping().map(|m| {
-        CorsLayer::Headers(
+    if let Some(m) = raw.as_mapping() {
+        return Some(CorsLayer::Headers(
             m.iter()
                 .filter_map(|(k, val)| {
                     Some((k.as_str()?.to_string(), val.as_str().map(str::to_string)))
                 })
                 .collect(),
-        )
-    })
+        ));
+    }
+    match boolean_value(raw) {
+        Some(false) => Some(CorsLayer::Disabled),
+        Some(true) => Some(CorsLayer::Headers(BTreeMap::new())),
+        None => {
+            if !raw.is_null() && !raw.as_str().is_some_and(|value| value.trim().is_empty()) {
+                warn_unrecognized_config_value("cors");
+            }
+            None
+        }
+    }
 }
 
 /// Built-in Server-Side Includes extension list (IDEA.md "Server-Side
@@ -291,10 +377,12 @@ pub fn builtin_script_handlers() -> BTreeMap<String, Option<String>> {
 }
 
 fn parse_layer(value: &Value) -> Layer {
-    let tls_enabled = value.get("tls").and_then(|t| b(t, "enabled"));
+    let tls_enabled = value
+        .get("tls")
+        .and_then(|t| b(t, "enabled", "tls.enabled"));
     let proxy_raw = value.get("proxy");
     let proxy = ProxyLayer {
-        enabled: proxy_raw.and_then(|p| b(p, "enabled")),
+        enabled: proxy_raw.and_then(|p| b(p, "enabled", "proxy.enabled")),
         kind: proxy_raw.and_then(|p| s(p, "type")),
         command: proxy_raw.and_then(|p| s(p, "command")),
         upstream: proxy_raw.and_then(|p| s(p, "upstream")),
@@ -313,16 +401,29 @@ fn parse_layer(value: &Value) -> Layer {
         rotate: error_raw.and_then(|e| s(e, "rotate")),
         keep: error_raw.and_then(|e| s(e, "keep")),
     };
+    let output_raw = value.get("output");
+    let daemon_raw = value.get("daemon");
+    let sidecar_raw = daemon_raw.and_then(|daemon| daemon.get("sidecar"));
+    let sidecar_tokens = sidecar_raw
+        .and_then(|sidecar| sidecar.get("token"))
+        .and_then(Value::as_mapping)
+        .into_iter()
+        .flat_map(|mapping| mapping.iter())
+        .filter_map(|(service, token)| {
+            Some((service.as_str()?.to_string(), token.as_str()?.to_string()))
+        })
+        .collect();
+    let theme = theme_value(value, "theme");
 
     Layer {
         base_dir: path_val(value, "base_dir"),
         listen: s(value, "listen"),
         port: u16_val(value, "port"),
         log_dir: path_val(value, "log_dir"),
-        debug: b(value, "debug"),
+        debug: b(value, "debug", "debug"),
         fqdn: s(value, "fqdn"),
         tls_enabled,
-        directory_listing: b(value, "directory_listing"),
+        directory_listing: b(value, "directory_listing", "directory_listing"),
         mime_types: str_map(value, "mime_types"),
         script_handlers: opt_str_map(value, "script_handlers"),
         ssi_extensions: str_list(value, "ssi_extensions"),
@@ -332,7 +433,24 @@ fn parse_layer(value: &Value) -> Layer {
         proxy,
         logging_access,
         logging_error,
+        theme,
+        output_color: output_raw.and_then(|o| b(o, "color", "output.color")),
+        output_emoji: output_raw.and_then(|o| b(o, "emoji", "output.emoji")),
+        shutdown_timeout_secs: daemon_raw
+            .and_then(|daemon| daemon.get("shutdown_timeout"))
+            .and_then(Value::as_u64),
+        sidecar: SidecarLayer {
+            enabled: sidecar_raw
+                .and_then(|sidecar| b(sidecar, "enabled", "daemon.sidecar.enabled")),
+            address: sidecar_raw.and_then(|sidecar| s(sidecar, "address")),
+            port: sidecar_raw.and_then(|sidecar| u16_val(sidecar, "port")),
+            tokens: sidecar_tokens,
+        },
     }
+}
+
+fn default_port(tls_enabled: bool) -> u16 {
+    if tls_enabled { 443 } else { 80 }
 }
 
 /// The fully resolved, concrete configuration `serve` actually runs with,
@@ -362,28 +480,31 @@ pub struct Resolved {
     /// of this at response time by `crate::servers::headers`.
     pub cors: Option<BTreeMap<String, String>>,
     pub proxy: ProxyLayer,
-    // The access/error log *format* keys are parsed and resolved in full per
-    // IDEA.md's schema, but `supports::rotation`-driven logging currently
-    // emits only the documented `combined`/`standard` defaults — custom
-    // format strings are still open (see TODO.AI.md), so nothing reads these
-    // two fields yet. The `allow` keeps that gap explicit rather than
-    // silently dropping the parsed values.
-    #[allow(dead_code)]
+    /// Access log format (`combined`/`text` or `json`).
     pub logging_access_format: String,
     pub logging_access_rotate: String,
     pub logging_access_keep: String,
-    // Same gap as `logging_access_format` above: resolved per the schema,
-    // not yet consumed by the error-log writer.
-    #[allow(dead_code)]
+    /// Error log format (`standard`/`text` or `json`).
     pub logging_error_format: String,
     pub logging_error_rotate: String,
     pub logging_error_keep: String,
+    /// User's persisted theme choice. `Auto` is resolved by the UI surface.
+    pub theme: ThemePreference,
+    /// Explicit setting for ANSI color, or `None` for terminal auto-detection.
+    pub output_color: Option<bool>,
+    /// Explicit setting for emoji output, or `None` for terminal auto-detection.
+    pub output_emoji: Option<bool>,
+    pub shutdown_timeout_secs: u64,
+    pub sidecar_enabled: bool,
+    pub sidecar_address: String,
+    pub sidecar_port: Option<u16>,
+    pub sidecar_tokens: BTreeMap<String, String>,
     // The per-project config path is resolved here so a caller can report
     // which file a setting came from; the live-reload watcher derives the
     // same path independently via `config_paths` (which it must, since it
     // has to poll both files before any `Resolved` exists), so this copy has
     // no reader today. Kept because it is part of the resolved configuration
-    // a future `--config-test`/`/server-info` detail view reports verbatim.
+    // a future detailed configuration report can show verbatim.
     #[allow(dead_code)]
     pub project_config_path: PathBuf,
 }
@@ -411,10 +532,46 @@ fn pick_string(cli: Option<&str>, env: &str) -> Option<String> {
 }
 
 fn pick_bool_env(env: &str) -> Option<bool> {
-    std::env::var(env).ok().map(|v| {
-        let v = v.trim().to_ascii_lowercase();
-        v == "1" || v == "true" || v == "yes" || v == "on"
-    })
+    let value = std::env::var(env).ok()?;
+    if value.trim().is_empty() {
+        return None;
+    }
+    let parsed = crate::supports::env::parse_bool(&value);
+    if parsed.is_none() {
+        warn_unrecognized_config_value(env);
+    }
+    parsed
+}
+
+fn pick_theme_env(env: &str) -> Option<ThemePreference> {
+    let value = std::env::var(env).ok()?;
+    if value.trim().is_empty() {
+        return None;
+    }
+    let parsed = ThemePreference::parse(&value);
+    if parsed.is_none() {
+        warn_unrecognized_config_value(env);
+    }
+    parsed
+}
+
+fn log_format(
+    project: Option<String>,
+    global: Option<String>,
+    default: &str,
+    setting: &str,
+) -> String {
+    let value = project.or(global).unwrap_or_else(|| default.to_string());
+    let normalized = value.trim().to_ascii_lowercase();
+    if matches!(
+        normalized.as_str(),
+        "text" | "json" | "combined" | "standard"
+    ) {
+        normalized
+    } else {
+        warn_unrecognized_config_value(setting);
+        default.to_string()
+    }
 }
 
 fn read_layer(path: &Path) -> io::Result<Layer> {
@@ -473,10 +630,32 @@ pub struct CliOverrides {
     pub debug: Option<bool>,
     pub fqdn: Option<String>,
     pub config_path: Option<PathBuf>,
+    pub color: Option<bool>,
+}
+
+/// The presentation preferences that CLI and TUI surfaces share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UiPreferences {
+    pub theme: ThemePreference,
+    pub color: Option<bool>,
+    pub emoji: Option<bool>,
+}
+
+/// Loads persisted UI preferences without creating or changing config files.
+pub fn load_ui_preferences(cli: &CliOverrides) -> io::Result<UiPreferences> {
+    let resolved = load(cli, false)?;
+    Ok(UiPreferences {
+        theme: resolved.theme,
+        color: resolved.output_color,
+        emoji: resolved.output_emoji,
+    })
 }
 
 fn autogenerated_yaml(resolved: &Resolved) -> String {
-    let mut root = serde_norway::Mapping::new();
+    let mut root = serde_norway::from_str::<Value>(crate::assets::DEFAULT_CONFIG_YAML)
+        .ok()
+        .and_then(|value| value.as_mapping().cloned())
+        .unwrap_or_default();
     root.insert(
         "base_dir".into(),
         resolved.base_dir.to_string_lossy().to_string().into(),
@@ -498,6 +677,38 @@ fn autogenerated_yaml(resolved: &Resolved) -> String {
         "directory_listing".into(),
         resolved.directory_listing.into(),
     );
+    root.insert(
+        "theme".into(),
+        match resolved.theme {
+            ThemePreference::Dark => "dark",
+            ThemePreference::Light => "light",
+            ThemePreference::Auto => "auto",
+        }
+        .into(),
+    );
+    if resolved.output_color.is_some() || resolved.output_emoji.is_some() {
+        let mut output = serde_norway::Mapping::new();
+        if let Some(color) = resolved.output_color {
+            output.insert("color".into(), color.into());
+        }
+        if let Some(emoji) = resolved.output_emoji {
+            output.insert("emoji".into(), emoji.into());
+        }
+        root.insert("output".into(), Value::Mapping(output));
+    }
+    let mut daemon = serde_norway::Mapping::new();
+    daemon.insert(
+        "shutdown_timeout".into(),
+        resolved.shutdown_timeout_secs.into(),
+    );
+    let mut sidecar = serde_norway::Mapping::new();
+    sidecar.insert("enabled".into(), resolved.sidecar_enabled.into());
+    sidecar.insert("address".into(), resolved.sidecar_address.clone().into());
+    if let Some(port) = resolved.sidecar_port {
+        sidecar.insert("port".into(), (port as u64).into());
+    }
+    daemon.insert("sidecar".into(), Value::Mapping(sidecar));
+    root.insert("daemon".into(), Value::Mapping(daemon));
     serde_norway::to_string(&Value::Mapping(root)).unwrap_or_default()
 }
 
@@ -568,24 +779,7 @@ pub fn load(cli: &CliOverrides, autogenerate: bool) -> io::Result<Resolved> {
     let listen = pick_string(cli.listen.as_deref(), "CASHTTPD_LISTEN")
         .or_else(|| project.listen.clone())
         .or_else(|| global.listen.clone())
-        .unwrap_or_else(|| {
-            if listen_v6_available() {
-                "::1".to_string()
-            } else {
-                "127.0.0.1".to_string()
-            }
-        });
-
-    let port = cli
-        .port
-        .or_else(|| {
-            std::env::var("CASHTTPD_PORT")
-                .ok()
-                .and_then(|v| v.parse().ok())
-        })
-        .or(project.port)
-        .or(global.port)
-        .unwrap_or_else(random_port);
+        .unwrap_or_else(|| "::".to_string());
 
     let log_dir = cli
         .log_dir
@@ -610,6 +804,17 @@ pub fn load(cli: &CliOverrides, autogenerate: bool) -> io::Result<Resolved> {
         .or(project.tls_enabled)
         .or(global.tls_enabled)
         .unwrap_or(false);
+
+    let port = cli
+        .port
+        .or_else(|| {
+            std::env::var("CASHTTPD_PORT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+        })
+        .or(project.port)
+        .or(global.port)
+        .unwrap_or_else(|| default_port(tls_enabled));
 
     let directory_listing = pick_bool_env("CASHTTPD_DIRECTORY_LISTING")
         .or(project.directory_listing)
@@ -702,42 +907,72 @@ pub fn load(cli: &CliOverrides, autogenerate: bool) -> io::Result<Resolved> {
             .or_else(|| global.proxy.path_prefix.clone()),
     };
 
-    let logging_access_format = project
-        .logging_access
-        .format
-        .clone()
-        .or_else(|| global.logging_access.format.clone())
-        .unwrap_or_else(|| "combined".to_string());
+    let logging_access_format = log_format(
+        project.logging_access.format.clone(),
+        global.logging_access.format.clone(),
+        "combined",
+        "logging.access.format",
+    );
     let logging_access_rotate = project
         .logging_access
         .rotate
         .clone()
         .or_else(|| global.logging_access.rotate.clone())
-        .unwrap_or_else(|| "daily".to_string());
+        .unwrap_or_else(|| "weekly,50MB".to_string());
     let logging_access_keep = project
         .logging_access
         .keep
         .clone()
         .or_else(|| global.logging_access.keep.clone())
-        .unwrap_or_else(|| "30d".to_string());
-    let logging_error_format = project
-        .logging_error
-        .format
-        .clone()
-        .or_else(|| global.logging_error.format.clone())
-        .unwrap_or_else(|| "standard".to_string());
+        .unwrap_or_else(|| "none".to_string());
+    let logging_error_format = log_format(
+        project.logging_error.format.clone(),
+        global.logging_error.format.clone(),
+        "standard",
+        "logging.error.format",
+    );
     let logging_error_rotate = project
         .logging_error
         .rotate
         .clone()
         .or_else(|| global.logging_error.rotate.clone())
-        .unwrap_or_else(|| "daily".to_string());
+        .unwrap_or_else(|| "weekly,50MB".to_string());
     let logging_error_keep = project
         .logging_error
         .keep
         .clone()
         .or_else(|| global.logging_error.keep.clone())
-        .unwrap_or_else(|| "30d".to_string());
+        .unwrap_or_else(|| "none".to_string());
+    let theme = pick_theme_env("CASHTTPD_THEME")
+        .or(project.theme)
+        .or(global.theme)
+        .unwrap_or_default();
+    let output_color = cli
+        .color
+        .or_else(|| pick_bool_env("CASHTTPD_OUTPUT_COLOR"))
+        .or(project.output_color)
+        .or(global.output_color);
+    let output_emoji = pick_bool_env("CASHTTPD_OUTPUT_EMOJI")
+        .or(project.output_emoji)
+        .or(global.output_emoji);
+    let shutdown_timeout_secs = project
+        .shutdown_timeout_secs
+        .or(global.shutdown_timeout_secs)
+        .unwrap_or(30);
+    let sidecar_enabled = project
+        .sidecar
+        .enabled
+        .or(global.sidecar.enabled)
+        .unwrap_or(false);
+    let sidecar_address = project
+        .sidecar
+        .address
+        .clone()
+        .or_else(|| global.sidecar.address.clone())
+        .unwrap_or_else(|| "127.0.0.1".to_string());
+    let sidecar_port = project.sidecar.port.or(global.sidecar.port);
+    let mut sidecar_tokens = global.sidecar.tokens.clone();
+    sidecar_tokens.extend(project.sidecar.tokens.clone());
 
     let resolved = Resolved {
         base_dir,
@@ -760,6 +995,14 @@ pub fn load(cli: &CliOverrides, autogenerate: bool) -> io::Result<Resolved> {
         logging_error_format,
         logging_error_rotate,
         logging_error_keep,
+        theme,
+        output_color,
+        output_emoji,
+        shutdown_timeout_secs,
+        sidecar_enabled,
+        sidecar_address,
+        sidecar_port,
+        sidecar_tokens,
         project_config_path: project_path.clone(),
     };
 
@@ -778,42 +1021,44 @@ pub fn load(cli: &CliOverrides, autogenerate: bool) -> io::Result<Resolved> {
     Ok(resolved)
 }
 
-fn listen_v6_available() -> bool {
-    std::net::TcpListener::bind("[::1]:0").is_ok()
-}
-
-fn random_port() -> u16 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
-    59000 + (nanos % 1000) as u16
-}
-
-/// Parse and validate the effective configuration without touching sockets
+/// Parse and resolve the effective configuration without touching sockets
 /// or running state — backs `--config-test` / `-t` (AI.md PART 14
-/// "Signals & Lifecycle"). Only checks YAML syntax of whichever global/
-/// per-project files exist (or the explicit `--config` override) — it never
-/// creates or modifies files, matching the "never touches sockets/running
-/// state" requirement.
+/// "Signals & Lifecycle"). It reads every applicable configuration layer,
+/// applies normal precedence, and validates cross-field requirements without
+/// creating or modifying files.
 pub fn validate(cli: &CliOverrides) -> Result<(), String> {
-    let config_dir = crate::platforms::paths::config_dir();
-    let global_path = config_dir.join("config.yaml");
-    read_layer(&global_path).map_err(|err| err.to_string())?;
-
-    let base_dir = cli
-        .base_dir
-        .clone()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .canonicalize()
-        .unwrap_or_else(|_| cli.base_dir.clone().unwrap_or_else(|| PathBuf::from(".")));
-    let name = derived_name(&base_dir);
-    let project_path = cli
-        .config_path
-        .clone()
-        .unwrap_or_else(|| config_dir.join("projects").join(format!("{name}.yaml")));
-    read_layer(&project_path).map_err(|err| err.to_string())?;
+    let resolved = load(cli, false).map_err(|err| err.to_string())?;
+    if resolved.listen.trim().is_empty() {
+        return Err("listen address must not be empty".to_string());
+    }
+    if resolved.tls_enabled && resolved.fqdn.as_deref().unwrap_or("").trim().is_empty() {
+        return Err("tls.enabled requires fqdn or --fqdn".to_string());
+    }
+    if resolved.sidecar_enabled {
+        if resolved.sidecar_port.is_none() {
+            return Err("daemon.sidecar.port is required when sidecar.enabled is true".to_string());
+        }
+        resolved
+            .sidecar_address
+            .parse::<std::net::IpAddr>()
+            .map_err(|_| "daemon.sidecar.address must be an IP address".to_string())?;
+        if let Some(service) = resolved
+            .sidecar_tokens
+            .keys()
+            .find(|service| !matches!(service.as_str(), "prometheus" | "grafana" | "loki"))
+        {
+            return Err(format!(
+                "daemon.sidecar.token.{service} is not a supported service"
+            ));
+        }
+        if let Some(service) = resolved
+            .sidecar_tokens
+            .iter()
+            .find_map(|(service, token)| token.trim().is_empty().then_some(service))
+        {
+            return Err(format!("daemon.sidecar.token.{service} must not be empty"));
+        }
+    }
 
     Ok(())
 }
@@ -861,6 +1106,95 @@ mod tests {
     }
 
     #[test]
+    fn validate_rejects_tls_without_a_fully_resolved_fqdn() {
+        let dir = unique_dir("validate-tls-fqdn");
+        fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config.yaml");
+        fs::write(&config, "tls:\n  enabled: true\n").unwrap();
+        let overrides = CliOverrides {
+            base_dir: Some(dir.clone()),
+            config_path: Some(config),
+            ..Default::default()
+        };
+        assert!(validate(&overrides).is_err());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn sidecar_is_disabled_by_default_and_requires_an_explicit_port_when_enabled() {
+        let dir = unique_dir("sidecar-default");
+        fs::create_dir_all(&dir).unwrap();
+        let overrides = CliOverrides {
+            base_dir: Some(dir.clone()),
+            ..Default::default()
+        };
+        let resolved = load(&overrides, false).unwrap();
+        assert!(!resolved.sidecar_enabled);
+        assert_eq!(resolved.sidecar_address, "127.0.0.1");
+        assert_eq!(resolved.sidecar_port, None);
+        assert_eq!(validate(&overrides), Ok(()));
+
+        let config = dir.join("sidecar.yaml");
+        fs::write(&config, "daemon:\n  sidecar:\n    enabled: true\n").unwrap();
+        let overrides = CliOverrides {
+            base_dir: Some(dir.clone()),
+            config_path: Some(config),
+            ..Default::default()
+        };
+        assert!(
+            validate(&overrides)
+                .unwrap_err()
+                .contains("daemon.sidecar.port is required")
+        );
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn sidecar_config_resolves_listener_and_service_tokens() {
+        let dir = unique_dir("sidecar-config");
+        fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("sidecar.yaml");
+        fs::write(
+            &config,
+            "daemon:\n  sidecar:\n    enabled: true\n    address: 0.0.0.0\n    port: 8123\n    token:\n      prometheus: p-token\n      grafana: g-token\n      loki: l-token\n",
+        )
+        .unwrap();
+        let overrides = CliOverrides {
+            base_dir: Some(dir.clone()),
+            config_path: Some(config),
+            ..Default::default()
+        };
+        let resolved = load(&overrides, false).unwrap();
+        assert!(resolved.sidecar_enabled);
+        assert_eq!(resolved.sidecar_address, "0.0.0.0");
+        assert_eq!(resolved.sidecar_port, Some(8123));
+        assert_eq!(resolved.sidecar_tokens["prometheus"], "p-token");
+        assert_eq!(resolved.sidecar_tokens["grafana"], "g-token");
+        assert_eq!(resolved.sidecar_tokens["loki"], "l-token");
+        assert_eq!(validate(&overrides), Ok(()));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn iana_http_and_https_ports_are_the_default_when_unset() {
+        assert_eq!(default_port(false), 80);
+        assert_eq!(default_port(true), 443);
+    }
+
+    #[test]
+    fn default_listener_is_dual_stack_wildcard() {
+        let dir = unique_dir("default-listener");
+        fs::create_dir_all(&dir).unwrap();
+        let overrides = CliOverrides {
+            base_dir: Some(dir.clone()),
+            ..Default::default()
+        };
+        let resolved = load(&overrides, true).unwrap();
+        assert_eq!(resolved.listen, "::");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn derived_name_replaces_separators_with_underscores() {
         let dir = unique_dir("derived");
         fs::create_dir_all(&dir).unwrap();
@@ -871,6 +1205,70 @@ mod tests {
     }
 
     #[test]
+    fn yaml_boolean_settings_accept_shared_truthy_falsey_values() {
+        for (input, expected) in [
+            ("true", Some(true)),
+            ("'  OKAY  '", Some(true)),
+            ("1", Some(true)),
+            ("false", Some(false)),
+            ("' nee '", Some(false)),
+            ("0", Some(false)),
+            ("sometimes", None),
+        ] {
+            let value: Value = serde_norway::from_str(input).unwrap();
+            assert_eq!(boolean_value(&value), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn ui_preferences_parse_theme_and_shared_boolean_values() {
+        let value: Value =
+            serde_norway::from_str("theme: ' Light '\noutput:\n  color: 'okay'\n  emoji: 'nee'\n")
+                .unwrap();
+        let layer = parse_layer(&value);
+        assert_eq!(layer.theme, Some(ThemePreference::Light));
+        assert_eq!(layer.output_color, Some(true));
+        assert_eq!(layer.output_emoji, Some(false));
+
+        let invalid: Value =
+            serde_norway::from_str("theme: bright\noutput:\n  color: maybe\n").unwrap();
+        let layer = parse_layer(&invalid);
+        assert_eq!(layer.theme, None);
+        assert_eq!(layer.output_color, None);
+    }
+
+    #[test]
+    fn log_formats_accept_text_and_json_and_ignore_unknown_values() {
+        assert_eq!(
+            log_format(
+                Some(" JSON ".into()),
+                None,
+                "combined",
+                "logging.access.format"
+            ),
+            "json"
+        );
+        assert_eq!(
+            log_format(
+                Some("text".into()),
+                None,
+                "combined",
+                "logging.access.format"
+            ),
+            "text"
+        );
+        assert_eq!(
+            log_format(
+                Some("custom".into()),
+                None,
+                "combined",
+                "logging.access.format"
+            ),
+            "combined"
+        );
+    }
+
+    #[test]
     fn load_autogenerates_project_config_with_resolved_settings() {
         let dir = unique_dir("load-autogen");
         fs::create_dir_all(&dir).unwrap();
@@ -878,7 +1276,7 @@ mod tests {
         // Isolate this test's config_dir from the real per-user location by
         // pointing XDG_CONFIG_HOME (used on the non-macOS/Windows path this
         // test runs under in CI) at a private scratch directory.
-        std::env::set_var("XDG_CONFIG_HOME", &config_home);
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", &config_home) };
 
         let overrides = CliOverrides {
             base_dir: Some(dir.clone()),
@@ -894,7 +1292,7 @@ mod tests {
         let reloaded = load(&overrides, false).unwrap();
         assert_eq!(reloaded.port, 12345);
 
-        std::env::remove_var("XDG_CONFIG_HOME");
+        unsafe { std::env::remove_var("XDG_CONFIG_HOME") };
         fs::remove_dir_all(&dir).ok();
         fs::remove_dir_all(&config_home).ok();
     }
@@ -903,7 +1301,7 @@ mod tests {
     fn load_cli_override_wins_over_env_var() {
         let dir = unique_dir("load-precedence");
         fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("CASHTTPD_PORT", "9999");
+        unsafe { std::env::set_var("CASHTTPD_PORT", "9999") };
         let overrides = CliOverrides {
             base_dir: Some(dir.clone()),
             port: Some(1111),
@@ -911,7 +1309,7 @@ mod tests {
         };
         let resolved = load(&overrides, false).unwrap();
         assert_eq!(resolved.port, 1111);
-        std::env::remove_var("CASHTTPD_PORT");
+        unsafe { std::env::remove_var("CASHTTPD_PORT") };
         fs::remove_dir_all(&dir).ok();
     }
 }

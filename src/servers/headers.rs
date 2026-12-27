@@ -27,7 +27,7 @@ use bytes::Bytes;
 use http::header;
 use hyper::Response;
 
-use super::{full_body, Body, Request, ServeOptions};
+use super::{Body, Request, ServeOptions, full_body};
 
 /// Header a browser sends on a CORS preflight to announce the method the
 /// real request will use; its presence is what makes an `OPTIONS` a
@@ -110,11 +110,11 @@ fn insert_if_absent(response: &mut Response<Body>, name: &str, value: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::configs::{builtin_cors_headers, builtin_security_headers, ServerTokens};
+    use crate::configs::{ServerTokens, builtin_cors_headers, builtin_security_headers};
     use std::collections::HashMap;
 
     fn options(tls: bool, tokens: ServerTokens) -> ServeOptions {
-        let mut opts = super::super::fallback_defaults();
+        let mut opts = crate::servers::tests::test_opts(std::path::PathBuf::from("."));
         opts.tls_enabled = tls;
         opts.security_headers = builtin_security_headers(tls, tokens);
         opts.cors = Some(builtin_cors_headers());

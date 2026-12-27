@@ -17,6 +17,10 @@
 /// because this `include_str!` makes it a compile input, not just docs.
 pub const LICENSE_TEXT: &str = include_str!("../LICENSE.md");
 
+/// Built-in YAML configuration template — included in the binary so first
+/// run never needs a file copied from outside the executable.
+pub const DEFAULT_CONFIG_YAML: &str = include_str!("../assets/default-config.yaml");
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -33,6 +37,23 @@ mod tests {
         assert!(
             LICENSE_TEXT.contains("# Third-Party Crate Attributions"),
             "generated attribution region must be embedded"
+        );
+    }
+
+    #[test]
+    fn embedded_default_configuration_is_valid_yaml() {
+        let value: serde_norway::Value =
+            serde_norway::from_str(DEFAULT_CONFIG_YAML).expect("embedded default config is valid");
+        assert_eq!(
+            value.get("port").and_then(serde_norway::Value::as_u64),
+            Some(80)
+        );
+        assert_eq!(
+            value
+                .get("daemon")
+                .and_then(|daemon| daemon.get("shutdown_timeout"))
+                .and_then(serde_norway::Value::as_u64),
+            Some(30)
         );
     }
 }

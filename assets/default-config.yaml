@@ -1,0 +1,14 @@
+base_dir: .
+listen: "::"
+port: 80
+log_dir: ""
+debug: false
+tls:
+  enabled: false
+directory_listing: false
+theme: dark
+daemon:
+  shutdown_timeout: 30
+  sidecar:
+    enabled: false
+    address: 127.0.0.1

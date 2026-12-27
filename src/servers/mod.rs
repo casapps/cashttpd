@@ -3,7 +3,7 @@
 //!
 //! Implements: full request-header parsing, persistent (keep-alive)
 //! connections, conditional requests (`If-Modified-Since`/`If-None-Match`),
-//! single-range `Range` requests, IANA-registry-backed `Content-Type`
+//! single- and multi-range `Range` requests, IANA-registry-backed `Content-Type`
 //! detection, default-index/opt-in directory listing, embedded mobile-first
 //! error pages, `.ht*` trust-boundary denial, and unconditional
 //! Apache-format access/error file logging.
@@ -23,14 +23,6 @@
 //! requests under a `path_prefix` are relayed to a spawned dev-server child
 //! process, streamed both ways, with WebSocket/`Upgrade` support.
 //!
-//! Also implements the `/server-info` diagnostics dashboard (`servers::info`,
-//! IDEA.md "`/server-info` diagnostics dashboard"): a built-in, always-on
-//! route (dispatched before the framework-proxy prefix check and before the
-//! `.htaccess` 6-phase pipeline) rendering live request/response stats,
-//! per-handler-type latency, hot paths, and a grouped, click-through error/
-//! issue list, entirely from bounded in-memory state distinct from the
-//! durable on-disk access/error log.
-//!
 //! Also implements live config-file reload (IDEA.md "Configuration file" →
 //! "Live reload"): `run`'s accept loop polls the mtimes of the same global/
 //! per-project files `crate::configs::load` reads (via
@@ -44,8 +36,7 @@
 //! rebinds the listener in place without dropping the process; a change
 //! this project cannot apply live (e.g. `base_dir`, or a rebind that fails
 //! because it targets a privileged port after privileges were already
-//! dropped) is logged as a warning and recorded on the `/server-info`
-//! dashboard, never silently ignored or a crash.
+//! dropped) is logged as a warning, never silently ignored or a crash.
 //!
 //! Also implements protocol version negotiation (IDEA.md "Core behavior" →
 //! "Protocol version negotiation"). The listener is async (`tokio`) and its
@@ -100,6 +91,7 @@ use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper::{Response, StatusCode};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use tokio::task::JoinSet;
 
 use crate::supports::signal;
 
@@ -107,8 +99,9 @@ mod compress;
 mod headers;
 mod htaccess;
 mod http3;
-mod info;
+pub(crate) mod info;
 mod proxy;
+mod sidecar;
 mod ssi;
 mod tls;
 
@@ -171,43 +164,12 @@ pub type ServeOptions = crate::configs::Resolved;
 /// live-reload time so a reload re-runs the exact same CLI-flag > env >
 /// per-project > global > default precedence chain, rather than letting a
 /// file edit override a flag the user passed at startup.
-pub fn parse_serve_options(args: &[String]) -> (ServeOptions, crate::configs::CliOverrides) {
+pub fn parse_serve_options(
+    args: &[String],
+) -> std::io::Result<(ServeOptions, crate::configs::CliOverrides)> {
     let overrides = parse_cli_overrides(args);
-    let opts = crate::configs::load(&overrides, true).unwrap_or_else(|err| {
-        eprintln!("cashttpd: warning: config load failed ({err}); using built-in defaults");
-        crate::configs::load(&crate::configs::CliOverrides::default(), false)
-            .unwrap_or_else(|_| fallback_defaults())
-    });
-    (opts, overrides)
-}
-
-fn fallback_defaults() -> ServeOptions {
-    crate::configs::Resolved {
-        base_dir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-        listen: "::1".to_string(),
-        port: 8080,
-        log_dir: crate::platforms::paths::log_dir(),
-        debug: false,
-        fqdn: None,
-        tls_enabled: false,
-        directory_listing: false,
-        mime_types: Default::default(),
-        script_handlers: Default::default(),
-        ssi_extensions: crate::configs::builtin_ssi_extensions(),
-        security_headers: crate::configs::builtin_security_headers(
-            false,
-            crate::configs::ServerTokens::Full,
-        ),
-        cors: Some(crate::configs::builtin_cors_headers()),
-        proxy: Default::default(),
-        logging_access_format: "combined".to_string(),
-        logging_access_rotate: "daily".to_string(),
-        logging_access_keep: "30d".to_string(),
-        logging_error_format: "standard".to_string(),
-        logging_error_rotate: "daily".to_string(),
-        logging_error_keep: "30d".to_string(),
-        project_config_path: PathBuf::new(),
-    }
+    let opts = crate::configs::load(&overrides, true)?;
+    Ok((opts, overrides))
 }
 
 /// Parses `--listen`, `--port`, `--dir`, `--fqdn`, `--log`, `--config`,
@@ -276,6 +238,11 @@ pub fn parse_cli_overrides(args: &[String]) -> crate::configs::CliOverrides {
                     o.config_path = Some(PathBuf::from(v));
                 }
             }
+            "--color" => {
+                if let Some(v) = value(&mut i) {
+                    o.color = crate::supports::color::parse_color_flag(&v);
+                }
+            }
             "--debug" => {
                 o.debug = Some(true);
             }
@@ -289,12 +256,10 @@ pub fn parse_cli_overrides(args: &[String]) -> crate::configs::CliOverrides {
 /// Runs the `serve` daemon (AI.md PART 14 "Runtime Model"): binds a
 /// dual-stack listener, drops root privileges once bound ("Sockets, Ports
 /// & Privileges" — bind-then-drop), installs signal handlers, and serves
-/// `base_dir` until shutdown is requested. `SIGHUP` is a terminating signal
-/// here, not a reload, per IDEA.md's documented deviation from this PART's
-/// generic default.
-/// `quiet` suppresses ongoing per-request access/error lines on the live
-/// TUI/CLI display (IDEA.md "Logging" → `--quiet`) — file logging is always
-/// unconditional regardless of this flag.
+/// `base_dir` until shutdown is requested. `SIGHUP` reloads configuration
+/// and TLS certificates, and `SIGUSR1` reopens log files, per AI.md PART 14.
+/// The console receives the startup banner and warnings/errors; request
+/// traffic is written only to the configured access log.
 pub fn run(
     opts: ServeOptions,
     quiet: bool,
@@ -314,7 +279,7 @@ pub fn run(
     // it before dropping privileges, not after. Warnings are collected here
     // (rather than recorded directly) because `info::Stats` isn't
     // constructed until after privilege drop/signal install below; they are
-    // folded into the dashboard's issue list as `TlsIssue` once it exists.
+    // folded into the TUI diagnostics list as `TlsIssue` once it exists.
     // `build_server_config`'s callback is `impl Fn(&str)`, not `FnMut` —
     // interior mutability via `RefCell` is required to collect warnings
     // without changing that signature.
@@ -324,11 +289,14 @@ pub fn run(
         tls_warnings.borrow_mut().push(msg.to_string());
     })?;
     let tls_warnings = tls_warnings.into_inner();
+    let mut sidecar_bound = sidecar::bind(&opts)?;
 
     // Privileged ports (<1024): bind first, then drop privileges — the
     // daemon never continues running as root after binding. A live-reload
     // rebind onto a privileged port after this point will fail (expected —
     // see `apply_reload`), and is logged as a warning rather than crashing.
+    let default_log_dir = opts.log_dir == crate::platforms::paths::log_dir();
+    crate::platforms::prepare_log_dir(&opts.log_dir, default_log_dir)?;
     crate::platforms::drop_privileges_if_root()?;
 
     let shutdown = signal::install_handlers()?;
@@ -338,14 +306,15 @@ pub fn run(
             .canonicalize()
             .unwrap_or_else(|_| opts.base_dir.clone()),
     );
-    std::fs::create_dir_all(&opts.log_dir).ok();
     let name = crate::configs::derived_name(&base_dir);
     let logger = Arc::new(Logger::open_with_policy(
         &opts.log_dir,
         &name,
         quiet,
+        &opts.logging_access_format,
         &opts.logging_access_rotate,
         &opts.logging_access_keep,
+        &opts.logging_error_format,
         &opts.logging_error_rotate,
         &opts.logging_error_keep,
     ));
@@ -374,6 +343,7 @@ pub fn run(
     }
 
     let stats = Arc::new(info::Stats::new(crate::platforms::sandboxing_posture()));
+    let tui_status_enabled = std::env::var_os("CASHTTPD_TUI_STATUS").is_some();
     // Startup-time TLS warnings aren't tied to a specific request — recorded
     // with synthetic method/target/status values consistent with that.
     for warning in &tls_warnings {
@@ -420,12 +390,12 @@ pub fn run(
     let (global_config_path, project_config_path) = crate::configs::config_paths(&cli);
     let mut reload_watch = ReloadWatch::new(global_config_path, project_config_path);
     let mut last_reload_check = Instant::now();
-    let runtime: Mutex<Arc<RuntimeState>> = Mutex::new(Arc::new(RuntimeState {
+    let runtime = Arc::new(Mutex::new(Arc::new(RuntimeState {
         opts: Arc::new(opts),
         tls_config,
         proxy_target,
         logger,
-    }));
+    })));
 
     // Everything above is startup work that must happen synchronously and
     // in order (bind while privileged, then drop privileges, then install
@@ -443,11 +413,75 @@ pub fn run(
         // registered duplicate of it, refreshed whenever a reload rebinds.
         let mut accept = tokio::net::TcpListener::from_std(listener.try_clone()?)?;
         let mut h3 = spawn_http3(&accept, &runtime, &base_dir, &stats);
+        let mut connections = JoinSet::new();
+        let mut last_tui_status = Instant::now();
+        let mut sidecar_stop = None;
+        let mut sidecar_task = if let Some(bound) = sidecar_bound.take() {
+            let (sidecar_listener, tokens) = bound.into_parts();
+            let sidecar_listener = tokio::net::TcpListener::from_std(sidecar_listener)?;
+            let (stop, stop_receiver) = tokio::sync::watch::channel(false);
+            let sidecar_runtime = Arc::clone(&runtime);
+            let sidecar_stats = Arc::clone(&stats);
+            let snapshot: Arc<dyn Fn() -> info::DiagnosticsSnapshot + Send + Sync> =
+                Arc::new(move || {
+                    let state = Arc::clone(
+                        &sidecar_runtime
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    );
+                    sidecar_stats.snapshot(&state.opts, state.proxy_target.as_deref())
+                });
+            let drain_timeout = runtime
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .opts
+                .shutdown_timeout_secs;
+            sidecar_stop = Some(stop);
+            Some(tokio::spawn(sidecar::serve(
+                sidecar_listener,
+                tokens,
+                snapshot,
+                stop_receiver,
+                Duration::from_secs(drain_timeout),
+            )))
+        } else {
+            None
+        };
 
         while !shutdown.is_shutdown_requested() {
-            if last_reload_check.elapsed() >= Duration::from_secs(1) {
+            while connections.try_join_next().is_some() {}
+            if sidecar_task.as_ref().is_some_and(|task| task.is_finished()) {
+                if let Some(task) = sidecar_task.take() {
+                    match task.await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(err)) => runtime
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .logger
+                            .error(&format!("health/metrics sidecar stopped: {err}")),
+                        Err(err) => runtime
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .logger
+                            .error(&format!("health/metrics sidecar task failed: {err}")),
+                    }
+                    sidecar_stop.take();
+                }
+            }
+            if shutdown.take_reopen_logs_requested() {
+                let state = Arc::clone(
+                    &runtime
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                );
+                state.logger.reopen_logs();
+            }
+
+            let signal_reload = shutdown.take_reload_requested();
+            if signal_reload || last_reload_check.elapsed() >= Duration::from_secs(1) {
                 last_reload_check = Instant::now();
-                if reload_watch.changed() {
+                let config_changed = reload_watch.changed();
+                if signal_reload || config_changed {
                     let rebound = apply_reload(
                         &cli,
                         &runtime,
@@ -457,6 +491,7 @@ pub fn run(
                         &mut proxy_child,
                         &shutdown,
                         &stats,
+                        signal_reload,
                     );
                     if rebound {
                         accept = tokio::net::TcpListener::from_std(listener.try_clone()?)?;
@@ -466,6 +501,19 @@ pub fn run(
                         h3 = spawn_http3(&accept, &runtime, &base_dir, &stats);
                     }
                 }
+            }
+
+            if tui_status_enabled && last_tui_status.elapsed() >= Duration::from_secs(1) {
+                let state = Arc::clone(
+                    &runtime
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                );
+                let snapshot = stats.snapshot(&state.opts, state.proxy_target.as_deref());
+                if let Ok(payload) = serde_json::to_string(&snapshot) {
+                    println!("CASHTTPD_TUI_STATUS:{payload}");
+                }
+                last_tui_status = Instant::now();
             }
 
             // A bounded wait rather than a bare `accept().await`: the loop
@@ -491,7 +539,7 @@ pub fn run(
                         ),
                         stats: Arc::clone(&stats),
                     };
-                    tokio::spawn(async move {
+                    connections.spawn(async move {
                         let logger = Arc::clone(&ctx.state.logger);
                         if let Err(err) = serve_tcp_connection(stream, addr, ctx).await {
                             logger.error(&format!("connection error from {addr}: {err}"));
@@ -511,6 +559,44 @@ pub fn run(
 
         if let Some(handle) = h3.take() {
             handle.shutdown();
+        }
+
+        if let Some(stop) = sidecar_stop.take() {
+            let _ = stop.send(true);
+        }
+        if let Some(task) = sidecar_task.take() {
+            match task.await {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => runtime
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .logger
+                    .error(&format!("health/metrics sidecar stopped: {err}")),
+                Err(err) => runtime
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .logger
+                    .error(&format!("health/metrics sidecar task failed: {err}")),
+            }
+        }
+
+        let timeout_secs = runtime
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .opts
+            .shutdown_timeout_secs;
+        let drain = async { while connections.join_next().await.is_some() {} };
+        if tokio::time::timeout(Duration::from_secs(timeout_secs), drain)
+            .await
+            .is_err()
+        {
+            runtime
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .logger
+                .error("graceful shutdown timed out; aborting active connections");
+            connections.abort_all();
+            while connections.join_next().await.is_some() {}
         }
         Ok::<(), std::io::Error>(())
     })?;
@@ -555,7 +641,21 @@ fn bind_listener(
     base_dir: &Path,
     on_tls_warning: impl Fn(&str),
 ) -> std::io::Result<(TcpListener, Option<Arc<tls::TlsSetup>>)> {
-    let listener = TcpListener::bind(format_bind_addr(opts))?;
+    let address: std::net::SocketAddr = format_bind_addr(opts)
+        .parse()
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err))?;
+    let socket = socket2::Socket::new(
+        socket2::Domain::for_address(address),
+        socket2::Type::STREAM,
+        Some(socket2::Protocol::TCP),
+    )?;
+    socket.set_reuse_address(true)?;
+    if address.is_ipv6() {
+        socket.set_only_v6(false)?;
+    }
+    socket.bind(&address.into())?;
+    socket.listen(1024)?;
+    let listener: TcpListener = socket.into();
     // Required before `tokio::net::TcpListener::from_std` can adopt it.
     listener.set_nonblocking(true)?;
 
@@ -575,7 +675,7 @@ fn bind_listener(
 
 /// Per-connection view of everything a request handler needs: the
 /// canonicalized document root, the current (reload-swappable) runtime
-/// snapshot, and the shared `/server-info` statistics. Cloned per accepted
+/// snapshot, and the shared live diagnostics statistics. Cloned per accepted
 /// connection so a reload landing mid-connection cannot change the
 /// configuration a connection already in progress is being served under.
 #[derive(Clone)]
@@ -622,7 +722,7 @@ fn spawn_http3(
         Err(err) => {
             // A failed QUIC bind is not fatal: HTTP/1.1 and HTTP/2 are still
             // being served on TCP. It is recorded rather than swallowed so
-            // the reason shows up on the `/server-info` dashboard.
+            // the reason shows up in TUI diagnostics.
             state
                 .logger
                 .error(&format!("HTTP/3 listener not started on {addr}: {err}"));
@@ -731,8 +831,10 @@ fn config_needs_proxy_restart(old: &ServeOptions, new: &ServeOptions) -> bool {
 /// (IDEA.md "Logging" → "Log rotation and retention").
 fn config_needs_logger_reopen(old: &ServeOptions, new: &ServeOptions) -> bool {
     old.log_dir != new.log_dir
+        || old.logging_access_format != new.logging_access_format
         || old.logging_access_rotate != new.logging_access_rotate
         || old.logging_access_keep != new.logging_access_keep
+        || old.logging_error_format != new.logging_error_format
         || old.logging_error_rotate != new.logging_error_rotate
         || old.logging_error_keep != new.logging_error_keep
 }
@@ -746,7 +848,7 @@ fn config_needs_logger_reopen(old: &ServeOptions, new: &ServeOptions) -> bool {
 /// new snapshot. Anything that cannot be applied live (a `base_dir`
 /// change, or a listener rebind that fails — e.g. targeting a privileged
 /// port after privileges were already dropped) is logged as a warning and
-/// recorded on the `/server-info` dashboard; the server keeps running on
+/// recorded in TUI diagnostics; the server keeps running on
 /// its previous configuration for that piece rather than crashing.
 ///
 /// Returns whether the listener was actually rebound, so the caller knows
@@ -769,6 +871,7 @@ fn apply_reload(
     proxy_child: &mut Option<std::process::Child>,
     shutdown: &signal::ShutdownState,
     stats: &info::Stats,
+    reload_certificates: bool,
 ) -> bool {
     // See the poisoned-mutex-recovery comment in the accept loop above.
     let current = Arc::clone(
@@ -848,6 +951,42 @@ fn apply_reload(
         }
     }
 
+    if reload_certificates && new_opts.tls_enabled && !listener_rebound {
+        let fqdn = new_opts.fqdn.clone().unwrap_or_default();
+        match tls::build_server_config(&fqdn, &new_opts.listen, base_dir, |message| {
+            stats.record_issue(
+                info::IssueKind::TlsIssue,
+                "/",
+                message,
+                "TLS",
+                &fqdn,
+                0,
+                None,
+            );
+        }) {
+            Ok(config) => {
+                tls_config = Some(Arc::new(config));
+                listener_rebound = true;
+            }
+            Err(err) => {
+                let message = format!(
+                    "TLS certificate reload failed: {err}; keeping the previous configuration"
+                );
+                current.logger.error(&message);
+                stats.record_issue(
+                    info::IssueKind::TlsIssue,
+                    "/",
+                    &message,
+                    "TLS",
+                    &fqdn,
+                    0,
+                    None,
+                );
+                return false;
+            }
+        }
+    }
+
     let proxy_target = if config_needs_proxy_restart(&current.opts, &new_opts) {
         if let Some(mut child) = proxy_child.take() {
             let _ = child.kill();
@@ -878,17 +1017,36 @@ fn apply_reload(
     };
 
     let logger = if config_needs_logger_reopen(&current.opts, &new_opts) {
-        std::fs::create_dir_all(&new_opts.log_dir).ok();
-        let name = crate::configs::derived_name(base_dir);
-        Arc::new(Logger::open_with_policy(
-            &new_opts.log_dir,
-            &name,
-            quiet,
-            &new_opts.logging_access_rotate,
-            &new_opts.logging_access_keep,
-            &new_opts.logging_error_rotate,
-            &new_opts.logging_error_keep,
-        ))
+        match std::fs::create_dir_all(&new_opts.log_dir) {
+            Ok(()) => {
+                let name = crate::configs::derived_name(base_dir);
+                Arc::new(Logger::open_with_policy(
+                    &new_opts.log_dir,
+                    &name,
+                    quiet,
+                    &new_opts.logging_access_format,
+                    &new_opts.logging_access_rotate,
+                    &new_opts.logging_access_keep,
+                    &new_opts.logging_error_format,
+                    &new_opts.logging_error_rotate,
+                    &new_opts.logging_error_keep,
+                ))
+            }
+            Err(err) => {
+                warnings.push(format!(
+                    "could not create log directory {}: {err}; keeping the previous logging configuration",
+                    new_opts.log_dir.display()
+                ));
+                new_opts.log_dir = current.opts.log_dir.clone();
+                new_opts.logging_access_format = current.opts.logging_access_format.clone();
+                new_opts.logging_access_rotate = current.opts.logging_access_rotate.clone();
+                new_opts.logging_access_keep = current.opts.logging_access_keep.clone();
+                new_opts.logging_error_format = current.opts.logging_error_format.clone();
+                new_opts.logging_error_rotate = current.opts.logging_error_rotate.clone();
+                new_opts.logging_error_keep = current.opts.logging_error_keep.clone();
+                current.logger.clone()
+            }
+        }
     } else {
         current.logger.clone()
     };
@@ -1243,7 +1401,7 @@ async fn serve_hyper_request(
 /// Logs and returns a bare status response for a request that never reaches
 /// the handler pipeline (body too large, or unreadable). Kept on the same
 /// logging/stats path as a served request so a rejected request is still
-/// visible in the access log and on `/server-info`.
+/// visible in the access log and in TUI diagnostics.
 async fn dispatch_status(
     ctx: &ServeContext,
     request: &Request,
@@ -1294,10 +1452,10 @@ async fn dispatch(
 /// Response post-processing shared by every protocol version: advertises
 /// HTTP/3 when it is actually running, attaches the default security/`Server`
 /// /CORS headers, negotiates response compression, and only then records the
-/// exchange in the `/server-info` statistics and the on-disk access log.
+/// exchange in TUI diagnostics and the on-disk access log.
 ///
 /// Ordering matters in both directions here. Headers and compression run
-/// before `response_bytes` so the access log and the dashboard report the
+/// before `response_bytes` so the access log and diagnostics report the
 /// bytes actually put on the wire rather than the pre-compression size, and
 /// they run after every handler has returned so a CGI script's or a proxied
 /// upstream's own headers are already in place for `headers::apply` to
@@ -1531,7 +1689,7 @@ fn resolve_script_path_info(
 }
 
 /// The top-level per-request dispatcher (static files, CGI/scripts,
-/// proxying, `.htaccess` pipeline, `/server-info`), shared verbatim by
+/// proxying, and `.htaccess` pipeline), shared verbatim by
 /// HTTP/1.1, HTTP/2, and HTTP/3 — every access-control decision below
 /// applies identically on all three, because all three arrive here.
 ///
@@ -1574,25 +1732,6 @@ async fn handle_request(
 
     if is_ht_path(&decoded) {
         return respond_error(403, request, opts);
-    }
-
-    // The `/server-info` diagnostics dashboard (IDEA.md "`/server-info`
-    // diagnostics dashboard") is a synthetic, built-in route dispatched
-    // before the framework-proxy prefix check and before the `.htaccess`
-    // 6-phase pipeline — always on, never `--debug`-gated, and never
-    // resolved against the filesystem, so it can never surface anything
-    // outside `base_dir` or any `.ht*` content.
-    if decoded == "/server-info" && (request.method == "GET" || request.method == "HEAD") {
-        let html = info::render_dashboard(stats, opts, proxy_target.as_deref());
-        return build_response(
-            200,
-            "OK",
-            Bytes::from(html),
-            &[(
-                "Content-Type".to_string(),
-                "text/html; charset=utf-8".to_string(),
-            )],
-        );
     }
 
     let remote_ip = client.rsplit_once(':').map(|(ip, _)| ip).unwrap_or(client);
@@ -1877,7 +2016,7 @@ async fn handle_request(
     outcome
 }
 
-/// Distinguishes IDEA.md's two script-handler-type dashboard buckets
+/// Distinguishes IDEA.md's two script-handler-type diagnostics buckets
 /// (`cgi-bin/` vs generic `script/CGI`) for an already-classified script
 /// route, without changing `classify_script`'s return type.
 fn handler_type_for_route(base_dir: &Path, resolved: &Path) -> info::HandlerType {
@@ -2017,10 +2156,10 @@ fn parse_cgi_output(raw: &[u8]) -> (Vec<(String, String)>, &[u8]) {
 /// Renders a 500 with the script/CGI execution's own server-side failure
 /// detail folded in under `--debug` (IDEA.md "Debug/error forwarding" —
 /// only used when the script produced no usable output at all). Also
-/// records a `ScriptFailure` issue on the dashboard with the full captured
+/// records a `ScriptFailure` issue in TUI diagnostics with the full captured
 /// `detail` (which already includes captured stderr where available), per
-/// IDEA.md "`/server-info` diagnostics dashboard" — "full captured stderr
-/// for CGI failures".
+/// the interactive TUI diagnostics snapshot — "full captured stderr for CGI
+/// failures".
 // Each parameter feeds a distinct part of the error response/log line this
 // builds (stream to write to, the failing request, config for error-page
 // rendering, keep-alive, the human-readable failure detail, stats to
@@ -2036,8 +2175,29 @@ fn respond_script_failure(
     decoded_path: &str,
     script_path: &Path,
 ) -> std::io::Result<Response<Body>> {
-    stats.record_issue(
+    respond_script_issue(
+        request,
+        opts,
+        detail,
+        stats,
+        decoded_path,
+        script_path,
         info::IssueKind::ScriptFailure,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn respond_script_issue(
+    request: &Request,
+    opts: &ServeOptions,
+    detail: &str,
+    stats: &info::Stats,
+    decoded_path: &str,
+    script_path: &Path,
+    issue_kind: info::IssueKind,
+) -> std::io::Result<Response<Body>> {
+    stats.record_issue(
+        issue_kind,
         decoded_path,
         detail,
         &request.method,
@@ -2228,13 +2388,18 @@ async fn dispatch_script(
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(err) => {
-            return respond_script_failure(
+            return respond_script_issue(
                 request,
                 opts,
                 &format!("failed to start {}: {err}", program.display()),
                 stats,
                 &decoded_path,
                 script_path,
+                if err.kind() == std::io::ErrorKind::NotFound {
+                    info::IssueKind::MissingInterpreter
+                } else {
+                    info::IssueKind::ScriptFailure
+                },
             );
         }
     };
@@ -2488,34 +2653,77 @@ async fn serve_file(
     ];
 
     if let Some(range) = request.headers.get("range") {
-        if let Some((start, end)) = parse_range(range, len) {
-            let take = (end - start + 1) as usize;
-            let mut range_headers = extra;
-            range_headers.push((
-                "Content-Range".to_string(),
-                format!("bytes {start}-{end}/{len}"),
-            ));
-            // A HEAD on a range request still reports the selected range's
-            // length without reading it (RFC 9110 §9.3.2).
-            if head_only {
-                range_headers.push(("Content-Length".to_string(), take.to_string()));
-                return build_response(206, "Partial Content", Bytes::new(), &range_headers);
+        match parse_range_set(range, len) {
+            RangeSelection::Ignore => {}
+            RangeSelection::Unsatisfiable => {
+                return build_response(
+                    416,
+                    "Range Not Satisfiable",
+                    Bytes::new(),
+                    &[("Content-Range".to_string(), format!("bytes */{len}"))],
+                );
             }
-            let mut file = tokio::fs::File::open(path).await?;
-            file.seek_to(start).await?;
-            let mut buf = vec![0u8; take];
-            {
-                use tokio::io::AsyncReadExt;
-                file.read_exact(&mut buf).await?;
+            RangeSelection::Satisfiable(ranges) if ranges.len() == 1 => {
+                let (start, end) = ranges[0];
+                let take = (end - start + 1) as usize;
+                let mut range_headers = extra;
+                range_headers.push((
+                    "Content-Range".to_string(),
+                    format!("bytes {start}-{end}/{len}"),
+                ));
+                // A HEAD on a range request reports the selected length
+                // without reading the file (RFC 9110 §9.3.2).
+                if head_only {
+                    range_headers.push(("Content-Length".to_string(), take.to_string()));
+                    return build_response(206, "Partial Content", Bytes::new(), &range_headers);
+                }
+                let mut file = tokio::fs::File::open(path).await?;
+                file.seek_to(start).await?;
+                let mut buf = vec![0u8; take];
+                {
+                    use tokio::io::AsyncReadExt;
+                    file.read_exact(&mut buf).await?;
+                }
+                return build_response(206, "Partial Content", Bytes::from(buf), &range_headers);
             }
-            return build_response(206, "Partial Content", Bytes::from(buf), &range_headers);
+            RangeSelection::Satisfiable(ranges) => {
+                let boundary = next_range_boundary();
+                let content_type = content_type_for(path, opts);
+                let multipart_type = format!("multipart/byteranges; boundary={boundary}");
+                let multipart_len = multipart_length(&ranges, len, &boundary, &content_type);
+                let mut range_headers: Vec<_> = extra
+                    .into_iter()
+                    .filter(|(name, _)| !name.eq_ignore_ascii_case("content-type"))
+                    .collect();
+                range_headers.push(("Content-Type".to_string(), multipart_type));
+                range_headers.push(("Content-Length".to_string(), multipart_len.to_string()));
+                if head_only {
+                    return build_response(206, "Partial Content", Bytes::new(), &range_headers);
+                }
+
+                let mut file = tokio::fs::File::open(path).await?;
+                let mut body = Vec::with_capacity(multipart_len);
+                for (start, end) in ranges {
+                    body.extend_from_slice(
+                        format!(
+                            "--{boundary}\r\nContent-Type: {content_type}\r\nContent-Range: bytes {start}-{end}/{len}\r\n\r\n"
+                        )
+                        .as_bytes(),
+                    );
+                    let take = usize::try_from(end - start + 1).map_err(std::io::Error::other)?;
+                    let mut chunk = vec![0; take];
+                    file.seek_to(start).await?;
+                    {
+                        use tokio::io::AsyncReadExt;
+                        file.read_exact(&mut chunk).await?;
+                    }
+                    body.extend_from_slice(&chunk);
+                    body.extend_from_slice(b"\r\n");
+                }
+                body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+                return build_response(206, "Partial Content", Bytes::from(body), &range_headers);
+            }
         }
-        return build_response(
-            416,
-            "Range Not Satisfiable",
-            Bytes::new(),
-            &[("Content-Range".to_string(), format!("bytes */{len}"))],
-        );
     }
 
     // HEAD never reads the file: the declared `Content-Length` is taken from
@@ -2543,11 +2751,61 @@ impl SeekExt for tokio::fs::File {
     }
 }
 
-/// Parses a single `bytes=start-end` range (RFC 9110 §14.1.2) — multi-range
-/// (`multipart/byteranges`) is not yet implemented, tracked in TODO.AI.md.
+const MAX_MULTI_RANGES: usize = 16;
+const MAX_MULTI_RANGE_BYTES: u64 = 16 * 1024 * 1024;
+
+enum RangeSelection {
+    Unsatisfiable,
+    Ignore,
+    Satisfiable(Vec<(u64, u64)>),
+}
+
+/// Parses a byte-range set and bounds multipart amplification. Excessively
+/// large or numerous sets are ignored per RFC 9110 rather than read into memory.
+fn parse_range_set(header: &str, len: u64) -> RangeSelection {
+    let Some((unit, value)) = header.split_once('=') else {
+        return RangeSelection::Unsatisfiable;
+    };
+    if !unit.trim().eq_ignore_ascii_case("bytes") {
+        return RangeSelection::Unsatisfiable;
+    }
+    let specs: Vec<_> = value.split(',').collect();
+    if specs.len() > MAX_MULTI_RANGES {
+        return RangeSelection::Ignore;
+    }
+    let mut ranges = Vec::new();
+    for spec in specs {
+        if let Some(range) = parse_range_spec(spec.trim(), len) {
+            ranges.push(range);
+        }
+    }
+    if ranges.is_empty() {
+        return RangeSelection::Unsatisfiable;
+    }
+    if ranges.len() > 1 {
+        let Some(total_bytes) = ranges.iter().try_fold(0u64, |total, (start, end)| {
+            total.checked_add(end - start + 1)
+        }) else {
+            return RangeSelection::Ignore;
+        };
+        if total_bytes > MAX_MULTI_RANGE_BYTES {
+            return RangeSelection::Ignore;
+        }
+    }
+    RangeSelection::Satisfiable(ranges)
+}
+
+/// Parses one `bytes=start-end`, open-ended, or suffix range.
+#[cfg(test)]
 fn parse_range(header: &str, len: u64) -> Option<(u64, u64)> {
-    let spec = header.strip_prefix("bytes=")?;
-    let spec = spec.split(',').next()?.trim();
+    let (unit, spec) = header.split_once('=')?;
+    if !unit.trim().eq_ignore_ascii_case("bytes") || spec.contains(',') {
+        return None;
+    }
+    parse_range_spec(spec.trim(), len)
+}
+
+fn parse_range_spec(spec: &str, len: u64) -> Option<(u64, u64)> {
     let (start_s, end_s) = spec.split_once('-')?;
     if start_s.is_empty() {
         let suffix: u64 = end_s.parse().ok()?;
@@ -2567,6 +2825,29 @@ fn parse_range(header: &str, len: u64) -> Option<(u64, u64)> {
         return None;
     }
     Some((start, end.min(len.saturating_sub(1))))
+}
+
+fn next_range_boundary() -> String {
+    static NEXT_BOUNDARY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let sequence = NEXT_BOUNDARY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    format!("cashttpd-{:x}-{nanos:x}-{sequence:x}", std::process::id())
+}
+
+fn multipart_length(ranges: &[(u64, u64)], len: u64, boundary: &str, content_type: &str) -> usize {
+    let mut total = format!("--{boundary}--\r\n").len();
+    for (start, end) in ranges {
+        total += format!(
+            "--{boundary}\r\nContent-Type: {content_type}\r\nContent-Range: bytes {start}-{end}/{len}\r\n\r\n"
+        )
+        .len();
+        total += usize::try_from(end - start + 1).unwrap_or(usize::MAX);
+        total += 2;
+    }
+    total
 }
 
 async fn serve_directory_listing(
@@ -2855,6 +3136,17 @@ impl LogStream {
             let _ = f.write_all(line.as_bytes());
         }
     }
+
+    fn reopen(&mut self) -> std::io::Result<()> {
+        self.file = None;
+        self.file = Some(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)?,
+        );
+        Ok(())
+    }
 }
 
 /// Unconditional access/error file logging (IDEA.md "Logging") — Apache
@@ -2864,13 +3156,24 @@ impl LogStream {
 struct Logger {
     access: std::sync::Mutex<LogStream>,
     error: std::sync::Mutex<LogStream>,
-    quiet: bool,
+    access_format: String,
+    error_format: String,
 }
 
 impl Logger {
     #[cfg(test)]
-    fn open(log_dir: &Path, name: &str, quiet: bool) -> Self {
-        Self::open_with_policy(log_dir, name, quiet, "daily", "30d", "daily", "30d")
+    fn open(log_dir: &Path, name: &str, _quiet: bool) -> Self {
+        Self::open_with_policy(
+            log_dir,
+            name,
+            false,
+            "combined",
+            "weekly,50MB",
+            "none",
+            "standard",
+            "weekly,50MB",
+            "none",
+        )
     }
 
     // Log directory/name plus the independent access-log and error-log
@@ -2882,9 +3185,11 @@ impl Logger {
     fn open_with_policy(
         log_dir: &Path,
         name: &str,
-        quiet: bool,
+        _quiet: bool,
+        access_format: &str,
         access_rotate: &str,
         access_keep: &str,
+        error_format: &str,
         error_rotate: &str,
         error_keep: &str,
     ) -> Self {
@@ -2901,7 +3206,8 @@ impl Logger {
         Self {
             access: std::sync::Mutex::new(access),
             error: std::sync::Mutex::new(error),
-            quiet,
+            access_format: access_format.to_ascii_lowercase(),
+            error_format: error_format.to_ascii_lowercase(),
         }
     }
 
@@ -2935,12 +3241,18 @@ impl Logger {
             .get("user-agent")
             .cloned()
             .unwrap_or_else(|| "-".to_string());
-        let line = format!(
-            "{host} - - [{now}] \"{method} {path} {version}\" {status} {bytes} \"{referer}\" \"{agent}\"\n"
+        let line = access_log_line(
+            &self.access_format,
+            host,
+            &now,
+            method,
+            path,
+            version,
+            status,
+            bytes,
+            &referer,
+            &agent,
         );
-        if !self.quiet {
-            print!("{line}");
-        }
         if let Ok(mut guard) = self.access.lock() {
             guard.write_line(&line);
         }
@@ -2953,16 +3265,107 @@ impl Logger {
                 .map(|d| d.as_secs())
                 .unwrap_or(0),
         );
-        let line = format!("[{now}] [error] {message}\n");
+        let line = error_log_line(&self.error_format, &now, message);
         eprint!("{line}");
         if let Ok(mut guard) = self.error.lock() {
             guard.write_line(&line);
         }
     }
+
+    fn reopen_logs(&self) {
+        for stream in [&self.access, &self.error] {
+            if let Ok(mut guard) = stream.lock() {
+                if let Err(err) = guard.reopen() {
+                    eprintln!(
+                        "cashttpd: warning: could not reopen log {}: {err}",
+                        guard.path.display()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn access_log_line(
+    format: &str,
+    host: &str,
+    timestamp: &str,
+    method: &str,
+    path: &str,
+    version: &str,
+    status: u16,
+    bytes: u64,
+    referer: &str,
+    user_agent: &str,
+) -> String {
+    if format == "json" {
+        return serde_json::json!({
+            "timestamp": timestamp,
+            "client": host,
+            "method": method,
+            "path": path,
+            "protocol": version,
+            "status": status,
+            "bytes": bytes,
+            "referer": referer,
+            "user_agent": user_agent,
+        })
+        .to_string()
+            + "\n";
+    }
+    format!(
+        "{} - - [{}] \"{} {} {}\" {} {} \"{}\" \"{}\"\n",
+        escape_log_field(host),
+        escape_log_field(timestamp),
+        escape_log_field(method),
+        escape_log_field(path),
+        escape_log_field(version),
+        status,
+        bytes,
+        escape_log_field(referer),
+        escape_log_field(user_agent),
+    )
+}
+
+fn error_log_line(format: &str, timestamp: &str, message: &str) -> String {
+    if format == "json" {
+        return serde_json::json!({
+            "timestamp": timestamp,
+            "level": "error",
+            "message": message,
+        })
+        .to_string()
+            + "\n";
+    }
+    format!(
+        "[{}] [error] {}\n",
+        escape_log_field(timestamp),
+        escape_log_field(message)
+    )
+}
+
+fn escape_log_field(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            ch if ch.is_control() => {
+                use std::fmt::Write as _;
+                let _ = write!(escaped, "\\u{{{:x}}}", ch as u32);
+            }
+            ch => escaped.push(ch),
+        }
+    }
+    escaped
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::fs;
     use std::io::Read;
@@ -2981,7 +3384,7 @@ mod tests {
         dir
     }
 
-    fn test_opts(base_dir: PathBuf) -> ServeOptions {
+    pub(crate) fn test_opts(base_dir: PathBuf) -> ServeOptions {
         crate::configs::Resolved {
             base_dir,
             listen: "127.0.0.1".to_string(),
@@ -2995,11 +3398,19 @@ mod tests {
             script_handlers: Default::default(),
             proxy: Default::default(),
             logging_access_format: "combined".to_string(),
-            logging_access_rotate: "daily".to_string(),
-            logging_access_keep: "30d".to_string(),
+            logging_access_rotate: "weekly,50MB".to_string(),
+            logging_access_keep: "none".to_string(),
             logging_error_format: "standard".to_string(),
-            logging_error_rotate: "daily".to_string(),
-            logging_error_keep: "30d".to_string(),
+            logging_error_rotate: "weekly,50MB".to_string(),
+            logging_error_keep: "none".to_string(),
+            theme: crate::configs::ThemePreference::Dark,
+            output_color: None,
+            output_emoji: None,
+            shutdown_timeout_secs: 30,
+            sidecar_enabled: false,
+            sidecar_address: "127.0.0.1".to_string(),
+            sidecar_port: None,
+            sidecar_tokens: Default::default(),
             ssi_extensions: crate::configs::builtin_ssi_extensions(),
             security_headers: crate::configs::builtin_security_headers(
                 false,
@@ -3008,6 +3419,52 @@ mod tests {
             cors: Some(crate::configs::builtin_cors_headers()),
             project_config_path: PathBuf::new(),
         }
+    }
+
+    #[test]
+    fn access_log_json_format_escapes_request_fields() {
+        let line = access_log_line(
+            "json",
+            "127.0.0.1",
+            "now",
+            "GET",
+            "/a\"b\nnext",
+            "HTTP/1.1",
+            200,
+            3,
+            "",
+            "agent",
+        );
+        let value: serde_json::Value = serde_json::from_str(line.trim_end()).unwrap();
+        assert_eq!(value["path"], "/a\"b\nnext");
+        assert_eq!(value["status"], 200);
+    }
+
+    #[test]
+    fn text_log_format_escapes_control_characters() {
+        let line = access_log_line(
+            "combined",
+            "127.0.0.1",
+            "now",
+            "GET",
+            "/safe\nforged-entry",
+            "HTTP/1.1",
+            200,
+            0,
+            "",
+            "agent\r\nforged",
+        );
+        assert!(!line.contains("\nforged-entry"));
+        assert!(!line.contains("\r\nforged"));
+        assert!(line.contains("\\nforged-entry"));
+    }
+
+    #[test]
+    fn error_log_json_format_preserves_message_as_json() {
+        let line = error_log_line("json", "now", "bad\nrequest");
+        let value: serde_json::Value = serde_json::from_str(line.trim_end()).unwrap();
+        assert_eq!(value["level"], "error");
+        assert_eq!(value["message"], "bad\nrequest");
     }
 
     #[test]
@@ -3034,6 +3491,16 @@ mod tests {
         assert_eq!(o.fqdn.as_deref(), Some("example.test"));
         assert_eq!(o.log_dir, Some(log));
         assert_eq!(o.debug, Some(true));
+    }
+
+    #[test]
+    fn parse_cli_overrides_resolves_explicit_color_values() {
+        let enabled = parse_cli_overrides(&["--color=YES".to_string()]);
+        assert_eq!(enabled.color, Some(true));
+        let disabled = parse_cli_overrides(&["--color".to_string(), "nee".to_string()]);
+        assert_eq!(disabled.color, Some(false));
+        let automatic = parse_cli_overrides(&["--color=auto".to_string()]);
+        assert_eq!(automatic.color, None);
     }
 
     /// clap accepts `--port=9090`, so this parser must too. It previously
@@ -3186,15 +3653,14 @@ mod tests {
     }
 
     #[test]
-    fn server_info_dashboard_is_served_end_to_end() {
+    fn server_info_is_not_exposed_on_the_http_protocol_socket() {
         let dir = unique_dir("server-info");
         fs::create_dir_all(&dir).unwrap();
         let base_dir = dir.canonicalize().unwrap();
 
         let response = request_over_loopback(&base_dir, "GET /server-info HTTP/1.1\r\n");
-        assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
-        assert!(response.contains("Content-Type: text/html"));
-        assert!(response.contains("cashttpd /server-info"));
+        assert!(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
+        assert!(!response.contains("cashttpd /server-info"));
 
         fs::remove_dir_all(&dir).ok();
     }
@@ -3333,6 +3799,44 @@ mod tests {
     }
 
     #[test]
+    fn multi_range_request_returns_multipart_byteranges() {
+        let dir = unique_dir("multi-range");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("data.txt"), b"0123456789").unwrap();
+        let base_dir = dir.canonicalize().unwrap();
+
+        let response = request_over_loopback(
+            &base_dir,
+            "GET /data.txt HTTP/1.1\r\nRange: bytes=0-1,8-9\r\n",
+        );
+        assert!(response.starts_with("HTTP/1.1 206 Partial Content\r\n"));
+        assert!(response.contains("Content-Type: multipart/byteranges; boundary="));
+        assert_eq!(response.matches("Content-Range: bytes").count(), 2);
+        assert!(response.contains("\r\n\r\n01\r\n"));
+        assert!(response.contains("\r\n\r\n89\r\n"));
+
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn multi_range_head_reports_get_length_without_body() {
+        let dir = unique_dir("multi-range-head");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("data.txt"), b"0123456789").unwrap();
+        let base_dir = dir.canonicalize().unwrap();
+
+        let response = request_over_loopback(
+            &base_dir,
+            "HEAD /data.txt HTTP/1.1\r\nRange: bytes=0-1,8-9\r\n",
+        );
+        assert!(response.starts_with("HTTP/1.1 206 Partial Content\r\n"));
+        assert!(response.contains("Content-Length: "));
+        assert!(response.ends_with("\r\n\r\n"));
+
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn conditional_request_with_matching_etag_returns_304() {
         let dir = unique_dir("conditional");
         fs::create_dir_all(&dir).unwrap();
@@ -3361,6 +3865,30 @@ mod tests {
         assert_eq!(parse_range("bytes=-3", 10), Some((7, 9)));
         assert_eq!(parse_range("bytes=20-30", 10), None);
         assert_eq!(parse_range("garbage", 10), None);
+    }
+
+    #[test]
+    fn parse_range_set_bounds_multipart_amplification() {
+        assert!(matches!(
+            parse_range_set("bytes=0-1,8-9", 10),
+            RangeSelection::Satisfiable(ranges) if ranges == vec![(0, 1), (8, 9)]
+        ));
+        assert!(matches!(
+            parse_range_set("bytes=0-0,1-1", MAX_MULTI_RANGE_BYTES + 2),
+            RangeSelection::Satisfiable(_)
+        ));
+        assert!(matches!(
+            parse_range_set("bytes=0-16777216,0-0", 16777217),
+            RangeSelection::Ignore
+        ));
+        let too_many = (0..=MAX_MULTI_RANGES)
+            .map(|_| "0-0")
+            .collect::<Vec<_>>()
+            .join(",");
+        assert!(matches!(
+            parse_range_set(&format!("bytes={too_many}"), 10),
+            RangeSelection::Ignore
+        ));
     }
 
     #[test]
@@ -3849,12 +4377,31 @@ mod tests {
     }
 
     #[test]
+    fn default_ipv6_listener_accepts_ipv4_connections() {
+        let dir = unique_dir("dual-stack-listener");
+        fs::create_dir_all(&dir).unwrap();
+        let mut opts = test_opts(dir.clone());
+        opts.listen = "::".to_string();
+        let (listener, _) = bind_listener(&opts, &dir, |_| {}).unwrap();
+        let address = listener.local_addr().unwrap();
+        assert!(address.is_ipv6());
+        let client = std::net::TcpStream::connect_timeout(
+            &std::net::SocketAddr::from(([127, 0, 0, 1], address.port())),
+            Duration::from_secs(1),
+        )
+        .expect("dual-stack IPv6 listener should accept IPv4");
+        assert!(listener.accept().is_ok());
+        drop(client);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn apply_reload_rejects_conflicting_bind_and_keeps_serving_old_listener() {
         let dir = unique_dir("reload-conflict-base");
         fs::create_dir_all(&dir).unwrap();
         let base_dir = dir.canonicalize().unwrap();
         let config_home = unique_dir("reload-conflict-config-home");
-        std::env::set_var("XDG_CONFIG_HOME", &config_home);
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", &config_home) };
 
         let cli = crate::configs::CliOverrides {
             base_dir: Some(base_dir.clone()),
@@ -3896,6 +4443,7 @@ mod tests {
             &mut proxy_child,
             &shutdown,
             &stats,
+            false,
         );
 
         // The listener must still be the original one (rebind rejected) —
@@ -3908,13 +4456,10 @@ mod tests {
         let snapshot = Arc::clone(&runtime.lock().unwrap());
         assert_eq!(snapshot.opts.port, opts.port);
 
-        // The failure is recorded as a dashboard issue, not silently
-        // dropped.
-        let dashboard = info::render_dashboard(&stats, &snapshot.opts, None);
-        assert!(dashboard.contains("config reload issue"));
+        // The failure is logged while the original listener remains usable.
 
         drop(blocker);
-        std::env::remove_var("XDG_CONFIG_HOME");
+        unsafe { std::env::remove_var("XDG_CONFIG_HOME") };
         fs::remove_dir_all(&dir).ok();
         fs::remove_dir_all(&config_home).ok();
     }

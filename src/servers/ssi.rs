@@ -32,7 +32,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bytes::Bytes;
 use hyper::Response;
 
-use super::{build_response, format_http_date, percent_decode, Body, Request, ServeOptions};
+use super::{Body, Request, ServeOptions, build_response, format_http_date, percent_decode};
 
 /// Apache's default error string for a directive that could not be
 /// processed, reproduced verbatim so existing `.shtml` test suites and eyeball
@@ -903,8 +903,7 @@ mod tests {
         // expression is parsed (Apache's own order), so a bare
         // `expr="$QUERY_STRING"` holding `a=1` would parse as the comparison
         // `a = 1` rather than as a truth test on the string.
-        let source =
-            "<!--#if expr=\"$SERVER_NAME = 'other'\" -->A<!--#elif expr=\"'$QUERY_STRING'\" -->B\
+        let source = "<!--#if expr=\"$SERVER_NAME = 'other'\" -->A<!--#elif expr=\"'$QUERY_STRING'\" -->B\
                       <!--#else -->C<!--#endif -->";
         assert_eq!(render(&root, source), "B");
 
@@ -1094,7 +1093,7 @@ mod tests {
 
     #[test]
     fn applies_matches_configured_extensions_case_insensitively() {
-        let mut opts = super::super::fallback_defaults();
+        let mut opts = crate::servers::tests::test_opts(std::path::PathBuf::from("."));
         assert!(applies(Path::new("/srv/index.shtml"), &opts));
         assert!(applies(Path::new("/srv/INDEX.SHTML"), &opts));
         assert!(!applies(Path::new("/srv/index.html"), &opts));

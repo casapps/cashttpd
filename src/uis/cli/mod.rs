@@ -2,8 +2,12 @@
 //! fallback (AI.md PART 3), and the `serve` subcommand entry point (AI.md
 //! PART 14 "Runtime Model": `serve` always forces CLI mode).
 
+use clap::builder::TypedValueParser;
 use clap::parser::ValueSource;
-use clap::{Arg, ArgAction, Command};
+use clap::{Arg, ArgAction, Command, ValueHint};
+use clap_complete::Shell;
+use std::io::Write;
+use std::str::FromStr;
 
 /// Builds the top-level flag/subcommand grammar for the CLI-style surface
 /// (IDEA.md "CLI flags (full reference)"). Uses clap's builder API rather
@@ -20,6 +24,13 @@ fn cli() -> Command {
         .about("RFC-compliant local-development HTTP/HTTPS server.")
         .disable_version_flag(true)
         .arg(
+            Arg::new("__complete")
+                .long("__complete")
+                .value_names(["shell", "line"])
+                .num_args(2)
+                .hide(true),
+        )
+        .arg(
             Arg::new("version")
                 .long("version")
                 .short('v')
@@ -32,7 +43,8 @@ fn cli() -> Command {
                 .short('t')
                 .help(
                     "Parse and validate configuration, print errors to \
-                     stderr, exit 0/1 without starting the server",
+                     stderr, exit 0 or 78 (EX_CONFIG), without starting \
+                     the server",
                 )
                 .action(ArgAction::SetTrue),
         )
@@ -45,6 +57,14 @@ fn cli() -> Command {
                      attributions included) and exit",
                 )
                 .action(ArgAction::SetTrue),
+        )
+        .arg(
+            Arg::new("shell")
+                .long("shell")
+                .value_names(["action", "shell"])
+                .num_args(1..=2)
+                .global(true)
+                .help("Print built-in shell completions or an init command"),
         )
         .arg(color_arg())
         .arg(debug_arg())
@@ -89,6 +109,7 @@ fn cli() -> Command {
                     Arg::new("dir")
                         .long("dir")
                         .value_name("dir")
+                        .value_hint(ValueHint::DirPath)
                         .value_parser(clap::value_parser!(std::path::PathBuf)),
                 )
                 .arg(Arg::new("fqdn").long("fqdn").value_name("fqdn"))
@@ -96,12 +117,14 @@ fn cli() -> Command {
                     Arg::new("log")
                         .long("log")
                         .value_name("dir")
+                        .value_hint(ValueHint::DirPath)
                         .value_parser(clap::value_parser!(std::path::PathBuf)),
                 )
                 .arg(
                     Arg::new("config")
                         .long("config")
                         .value_name("file")
+                        .value_hint(ValueHint::FilePath)
                         .value_parser(clap::value_parser!(std::path::PathBuf)),
                 )
                 .arg(color_arg())
@@ -133,8 +156,20 @@ fn color_arg() -> Arg {
         .long("color")
         .value_name("when")
         .default_value("auto")
-        .value_parser(["auto", "yes", "no"])
-        .help("Color output: auto (TTY detect), yes (force on), no (force off)")
+        .value_parser(
+            clap::builder::StringValueParser::new().try_map(|value: String| {
+                let normalized = value.trim().to_ascii_lowercase();
+                if normalized == "auto" || crate::supports::env::parse_bool(&normalized).is_some() {
+                    Ok(normalized)
+                } else {
+                    Err(clap::Error::raw(
+                        clap::error::ErrorKind::ValueValidation,
+                        "expected auto or a recognized truthy/falsey value",
+                    ))
+                }
+            }),
+        )
+        .help("Color output: auto (TTY detect), or any truthy/falsey value")
 }
 
 /// Entry point for CLI-style mode.
@@ -174,6 +209,16 @@ fn run_with_args(args: &[String]) -> i32 {
         }
     };
 
+    if let Some(values) = matches.get_many::<String>("__complete") {
+        let values = values.map(String::as_str).collect::<Vec<_>>();
+        if let [shell, line] = values.as_slice() {
+            for candidate in completion_candidates(shell, line) {
+                println!("{candidate}");
+            }
+        }
+        return 0;
+    }
+
     // `--color` is resolved before anything is printed, so even `--version`
     // and clap's own error output obey it. The subcommand's own occurrence
     // wins when both are given (`cashttpd --color yes serve --color no`),
@@ -186,6 +231,11 @@ fn run_with_args(args: &[String]) -> i32 {
         .map(String::as_str)
         .unwrap_or("auto");
     crate::supports::color::set_cli_color(crate::supports::color::parse_color_flag(color));
+
+    if let Some(values) = matches.get_many::<String>("shell") {
+        let values = values.map(String::as_str).collect::<Vec<_>>();
+        return shell_action(args, &values);
+    }
 
     // `--version` / `-v`: print version plus embedded build metadata (AI.md
     // PART 6 "Build Metadata") and exit.
@@ -221,40 +271,41 @@ fn run_with_args(args: &[String]) -> i32 {
     }
 
     // `--config-test` / `-t`: parse and validate config, print errors to
-    // stderr, exit 0 (valid) or 1 (invalid); never touches sockets or
-    // running state (AI.md PART 14 "Signals & Lifecycle").
+    // stderr, exit 0 (valid) or 78 (invalid, EX_CONFIG); never touches sockets
+    // or running state (AI.md PART 14 "Signals & Lifecycle").
     if matches.get_flag("config-test") {
         let overrides = crate::servers::parse_cli_overrides(args);
         return match crate::configs::validate(&overrides) {
             Ok(()) => {
-                println!("cashttpd: configuration syntax is ok");
+                println!("cashttpd: configuration is valid");
                 0
             }
             Err(err) => {
                 eprintln!("cashttpd: configuration error: {err}");
-                1
+                78
             }
         };
     }
 
     // `serve`: starts the daemon in the foreground (AI.md PART 14 "Runtime
     // Model" — never self-daemonizes; systemd/the container runtime
-    // supervises it). `--daemon` (background, forces CLI-style output) and
-    // `--quiet` (suppress ongoing access/error line echo — file logging
-    // stays unconditional) are CLI-only invocation flags, never persisted
-    // to config (IDEA.md "CLI flags (full reference)").
+    // supervises it). `--daemon` forces CLI-style output and never detaches;
+    // `--quiet` is a CLI-only mode-selection flag and is never persisted to
+    // config (IDEA.md "CLI flags (full reference)").
     if let Some(serve_matches) = matches.subcommand_matches("serve") {
         // `--quiet` is accepted on either side of the subcommand, so honor a
         // top-level occurrence too rather than silently ignoring it.
         let quiet = serve_matches.get_flag("quiet") || matches.get_flag("quiet");
         // The actual override values are re-derived from the raw argument
-        // list by `crate::servers::parse_serve_options`/`parse_cli_overrides`
-        // — the single place that layers CLI flag > env var > per-project
-        // config > global config > built-in default (IDEA.md's documented
-        // precedence chain) — rather than from `serve_matches`, so that
-        // precedence logic stays centralized in one function instead of
-        // being duplicated here.
-        let (opts, cli_overrides) = crate::servers::parse_serve_options(args);
+        // list by `crate::servers::parse_serve_options`, the single place
+        // that layers CLI > env > project > global > built-in settings.
+        let (opts, cli_overrides) = match crate::servers::parse_serve_options(args) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                eprintln!("cashttpd: configuration error: {err}");
+                return 78;
+            }
+        };
         return match crate::servers::run(opts, quiet, cli_overrides) {
             Ok(()) => 0,
             Err(err) => {
@@ -270,6 +321,332 @@ fn run_with_args(args: &[String]) -> i32 {
         crate::supports::version::VERSION
     );
     0
+}
+
+fn shell_action(args: &[String], values: &[&str]) -> i32 {
+    let Some(action) = values.first().copied() else {
+        eprintln!("cashttpd: --shell requires completions or init");
+        return 2;
+    };
+    if !matches!(action, "completions" | "init") {
+        eprintln!("cashttpd: unsupported --shell action: {action}");
+        return 2;
+    }
+    let shell = values
+        .get(1)
+        .copied()
+        .map(str::to_ascii_lowercase)
+        .or_else(|| {
+            std::env::var("SHELL").ok().and_then(|path| {
+                std::path::Path::new(&path)
+                    .file_name()?
+                    .to_str()
+                    .map(str::to_ascii_lowercase)
+            })
+        })
+        .unwrap_or_default();
+
+    if matches!(shell.as_str(), "sh" | "dash" | "ksh") {
+        if action == "init" {
+            println!("# cashttpd: shell completions are unavailable for {shell}");
+            return 0;
+        }
+        eprintln!("cashttpd: shell completions are unavailable for {shell}");
+        return 2;
+    }
+
+    let shell_name = if shell == "pwsh" {
+        "powershell"
+    } else {
+        &shell
+    };
+    let Ok(shell_kind) = Shell::from_str(shell_name) else {
+        eprintln!("cashttpd: unsupported completion shell: {shell}");
+        return 2;
+    };
+    let binary = invoked_name(args);
+
+    match action {
+        "completions" => {
+            let mut output = std::io::stdout().lock();
+            let script = completion_script(shell_kind, &binary);
+            if let Err(err) = output.write_all(script.as_bytes()) {
+                eprintln!("cashttpd: could not write shell completions: {err}");
+                return 74;
+            }
+            if let Err(err) = output.flush() {
+                eprintln!("cashttpd: could not write shell completions: {err}");
+                return 74;
+            }
+        }
+        "init" => {
+            let command = posix_quote(&binary);
+            match shell.as_str() {
+                "fish" => println!("{command} --shell completions fish | source"),
+                "powershell" | "pwsh" => {
+                    let command = powershell_quote(&binary);
+                    println!("Invoke-Expression (& {command} --shell completions powershell)");
+                }
+                _ => println!("source <({command} --shell completions {shell_name})"),
+            }
+        }
+        _ => {
+            eprintln!("cashttpd: unsupported --shell action: {action}");
+            return 2;
+        }
+    }
+    0
+}
+
+fn completion_script(shell: Shell, binary: &str) -> String {
+    let command = posix_quote(binary);
+    match shell {
+        Shell::Bash => format!(
+            "_cashttpd_complete() {{\n  local line=\"${{COMP_LINE:0:COMP_POINT}}\"\n  mapfile -t COMPREPLY < <({command} --__complete bash \"$line\")\n}}\ncomplete -F _cashttpd_complete {command}\n"
+        ),
+        Shell::Zsh => format!(
+            "_cashttpd_complete() {{\n  local -a replies\n  replies=(\"${{(@f)$({command} --__complete zsh \"$LBUFFER\")}}\")\n  compadd -Q -- \"${{replies[@]}}\"\n}}\ncompdef _cashttpd_complete {command}\n"
+        ),
+        Shell::Fish => {
+            let fish_command = fish_quote(binary);
+            format!(
+                "function __cashttpd_complete\n  set -l line (commandline -cp)\n  command {fish_command} --__complete fish $line\nend\ncomplete -c {fish_command} -f -a '(__cashttpd_complete)'\n"
+            )
+        }
+        Shell::PowerShell => {
+            let powershell_command = powershell_quote(binary);
+            format!(
+                "Register-ArgumentCompleter -Native -CommandName {powershell_command} -ScriptBlock {{\n  param($wordToComplete, $commandAst, $cursorPosition)\n  $line = $commandAst.ToString().Substring(0, $cursorPosition)\n  & {powershell_command} --__complete powershell $line | ForEach-Object {{\n    [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n  }}\n}}\n"
+            )
+        }
+        _ => String::new(),
+    }
+}
+
+fn completion_candidates(shell: &str, line: &str) -> Vec<String> {
+    let (mut words, trailing_space) = split_completion_words(shell, line);
+    if words.first().is_some_and(|word| {
+        std::path::Path::new(word)
+            .file_name()
+            .is_some_and(|name| name == "cashttpd")
+    }) {
+        words.remove(0);
+    }
+
+    let partial = if trailing_space {
+        String::new()
+    } else {
+        words.pop().unwrap_or_default()
+    };
+    let used_words = words;
+
+    if let Some((flag, _value_prefix)) = partial.split_once('=') {
+        if flag == "--color" {
+            return color_values()
+                .into_iter()
+                .map(|value| format!("{flag}={value}"))
+                .filter(|value| value.starts_with(&partial))
+                .collect();
+        }
+        if flag == "--shell" {
+            return filter_prefix(shell_actions(), _value_prefix, false)
+                .into_iter()
+                .map(|value| format!("{flag}={value}"))
+                .collect();
+        }
+    }
+
+    if let Some(previous) = used_words.last() {
+        if previous == "--color" {
+            return filter_prefix(color_values(), &partial, false);
+        }
+        if previous == "--shell" {
+            return filter_prefix(shell_actions(), &partial, false);
+        }
+        if matches!(previous.as_str(), "--dir" | "--log" | "--config") {
+            return path_candidates(&partial);
+        }
+        if matches!(previous.as_str(), "completions" | "init")
+            && used_words.len() >= 2
+            && used_words[used_words.len() - 2] == "--shell"
+        {
+            return filter_prefix(shell_names(), &partial, false);
+        }
+    }
+
+    let has_serve = used_words.iter().any(|word| word == "serve");
+    let mut command = cli();
+    let mut candidates = Vec::new();
+
+    if !has_serve {
+        candidates.extend(
+            command
+                .get_subcommands()
+                .filter(|subcommand| !subcommand.is_hide_set())
+                .map(|subcommand| subcommand.get_name().to_string()),
+        );
+    }
+
+    for arg in command.get_arguments() {
+        add_argument_candidates(arg, &used_words, &mut candidates);
+    }
+    if has_serve {
+        if let Some(serve) = command.find_subcommand_mut("serve") {
+            for arg in serve.get_arguments() {
+                add_argument_candidates(arg, &used_words, &mut candidates);
+            }
+        }
+    }
+
+    candidates.sort();
+    candidates.dedup();
+    candidates.retain(|candidate| candidate.starts_with(&partial));
+    candidates
+}
+
+fn add_argument_candidates(arg: &Arg, used_words: &[String], candidates: &mut Vec<String>) {
+    if arg.get_id().as_str() == "__complete"
+        || arg.is_hide_set()
+        || argument_was_used(arg, used_words)
+    {
+        return;
+    }
+    if let Some(long) = arg.get_long() {
+        candidates.push(format!("--{long}"));
+    }
+    if let Some(short) = arg.get_short() {
+        candidates.push(format!("-{short}"));
+    }
+}
+
+fn argument_was_used(arg: &Arg, words: &[String]) -> bool {
+    words.iter().any(|word| {
+        arg.get_long().is_some_and(|long| {
+            word == &format!("--{long}") || word.starts_with(&format!("--{long}="))
+        }) || arg
+            .get_short()
+            .is_some_and(|short| word == &format!("-{short}"))
+    })
+}
+
+fn shell_actions() -> Vec<String> {
+    vec!["completions".to_string(), "init".to_string()]
+}
+
+fn shell_names() -> Vec<String> {
+    vec![
+        "bash".to_string(),
+        "zsh".to_string(),
+        "fish".to_string(),
+        "powershell".to_string(),
+        "pwsh".to_string(),
+    ]
+}
+
+fn color_values() -> Vec<String> {
+    let mut values = vec!["auto".to_string()];
+    values.extend(crate::supports::env::boolean_words().map(str::to_string));
+    values.sort();
+    values.dedup();
+    values
+}
+
+fn filter_prefix(values: Vec<String>, prefix: &str, case_sensitive: bool) -> Vec<String> {
+    values
+        .into_iter()
+        .filter(|value| {
+            if case_sensitive {
+                value.starts_with(prefix)
+            } else {
+                value
+                    .to_ascii_lowercase()
+                    .starts_with(&prefix.to_ascii_lowercase())
+            }
+        })
+        .collect()
+}
+
+fn path_candidates(prefix: &str) -> Vec<String> {
+    let path = std::path::Path::new(prefix);
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let mut candidates = std::fs::read_dir(parent)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let entry_name = entry.file_name().to_string_lossy().into_owned();
+            if !entry_name.starts_with(name.as_ref()) {
+                return None;
+            }
+            let mut candidate = if parent == std::path::Path::new(".") {
+                entry_name
+            } else {
+                parent.join(entry_name).to_string_lossy().into_owned()
+            };
+            if entry.file_type().ok()?.is_dir() {
+                candidate.push(std::path::MAIN_SEPARATOR);
+            }
+            Some(candidate)
+        })
+        .collect::<Vec<_>>();
+    candidates.sort();
+    candidates
+}
+
+fn split_completion_words(shell: &str, line: &str) -> (Vec<String>, bool) {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut quote = None;
+    let mut escaped = false;
+    for ch in line.chars() {
+        if escaped {
+            current.push(ch);
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && shell != "powershell" && quote != Some('\'') {
+            escaped = true;
+            continue;
+        }
+        if let Some(open) = quote {
+            if ch == open {
+                quote = None;
+            } else {
+                current.push(ch);
+            }
+            continue;
+        }
+        if ch == '\'' || ch == '"' {
+            quote = Some(ch);
+        } else if ch.is_whitespace() {
+            if !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push(ch);
+        }
+    }
+    let trailing_space = line.chars().last().is_some_and(char::is_whitespace) && quote.is_none();
+    if !current.is_empty() || !trailing_space {
+        words.push(current);
+    }
+    (words, trailing_space)
+}
+
+fn fish_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"))
+}
+
+fn posix_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn powershell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
 }
 
 #[cfg(test)]
@@ -309,6 +686,11 @@ mod tests {
     fn color_flag_is_accepted_in_both_forms_and_rejects_other_values() {
         assert_eq!(run_with_args(&args(&["--color", "no", "--version"])), 0);
         assert_eq!(run_with_args(&args(&["--color=yes", "--version"])), 0);
+        assert_eq!(
+            run_with_args(&args(&["--color", "  OKAY  ", "--version"])),
+            0
+        );
+        assert_eq!(run_with_args(&args(&["--color", "nee", "--version"])), 0);
         assert_eq!(run_with_args(&args(&["--color", "auto", "--version"])), 0);
         assert_ne!(run_with_args(&args(&["--color", "sometimes"])), 0);
     }
@@ -360,6 +742,98 @@ mod tests {
         assert_eq!(run_with_args(&args(&["--licenses"])), 0);
         assert_eq!(run_with_args(&args(&["--credits"])), 0);
         assert!(crate::assets::LICENSE_TEXT.contains("# Project License"));
+    }
+
+    #[test]
+    fn shell_completion_flag_parses_actions_and_shell_after_subcommand() {
+        for argv in [
+            args(&["--shell", "completions", "bash"]),
+            args(&["--shell", "init", "fish"]),
+            args(&["serve", "--shell", "completions", "zsh"]),
+        ] {
+            cli()
+                .try_get_matches_from(argv)
+                .expect("shell completion syntax should parse in any command position");
+        }
+    }
+
+    #[test]
+    fn every_supported_shell_drives_both_command_and_flag_orders() {
+        for shell in ["bash", "zsh", "fish", "powershell", "pwsh"] {
+            assert!(
+                completion_candidates(shell, "cashttpd serve --qui")
+                    .contains(&"--quiet".to_string()),
+                "{shell} completes a serve flag after the command"
+            );
+            assert!(
+                completion_candidates(shell, "cashttpd --debug ser").contains(&"serve".to_string()),
+                "{shell} completes the command after a global flag"
+            );
+        }
+    }
+
+    #[test]
+    fn completions_scope_flags_and_suppress_flags_already_on_the_line() {
+        for shell in ["bash", "zsh", "fish", "powershell", "pwsh"] {
+            let top_level = completion_candidates(shell, "cashttpd --debug ");
+            assert!(top_level.contains(&"serve".to_string()));
+            assert!(!top_level.contains(&"--port".to_string()));
+
+            let serve = completion_candidates(shell, "cashttpd serve --debug --port 8080 --");
+            assert!(serve.contains(&"--listen".to_string()));
+            assert!(serve.contains(&"--quiet".to_string()));
+            assert!(!serve.contains(&"--port".to_string()));
+            assert!(!serve.contains(&"--debug".to_string()));
+        }
+    }
+
+    #[test]
+    fn completion_values_come_from_shared_cli_and_boolean_definitions() {
+        for shell in ["bash", "zsh", "fish", "powershell", "pwsh"] {
+            let actions = completion_candidates(shell, "cashttpd --shell ");
+            assert!(actions.contains(&"completions".to_string()));
+            assert!(actions.contains(&"init".to_string()));
+
+            let color = completion_candidates(shell, "cashttpd serve --color ");
+            assert!(color.contains(&"auto".to_string()));
+            for value in crate::supports::env::boolean_words() {
+                assert!(color.contains(&value.to_string()), "{shell}: {value}");
+                cli()
+                    .try_get_matches_from(args(&["--color", value, "--version"]))
+                    .expect("every suggested boolean word must parse as a color value");
+            }
+
+            let shell_names = completion_candidates(shell, "cashttpd --shell init ");
+            for name in ["bash", "zsh", "fish", "powershell", "pwsh"] {
+                assert!(shell_names.contains(&name.to_string()), "{shell}: {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn path_flags_offer_matching_files_and_directories() {
+        let candidates = completion_candidates("bash", "cashttpd serve --dir src/ser");
+        assert!(candidates.contains(&format!("src/servers{}", std::path::MAIN_SEPARATOR)));
+    }
+
+    #[test]
+    fn generated_shell_scripts_send_the_whole_line_to_the_binary() {
+        for (shell, line_source) in [
+            (Shell::Bash, "COMP_LINE:0:COMP_POINT"),
+            (Shell::Zsh, "$LBUFFER"),
+            (Shell::Fish, "commandline -cp"),
+            (Shell::PowerShell, "$commandAst.ToString()"),
+        ] {
+            let script = completion_script(shell, "cashttpd");
+            assert!(script.contains("--__complete"));
+            assert!(script.contains(line_source));
+        }
+    }
+
+    #[test]
+    fn completion_init_quotes_binary_names_for_shells() {
+        assert_eq!(posix_quote("cashttpd"), "'cashttpd'");
+        assert_eq!(powershell_quote("cas'httpd"), "'cas''httpd'");
     }
 
     /// AI.md "Output Rules": version output shows the actual invoked name.

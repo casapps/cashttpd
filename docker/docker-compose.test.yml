@@ -14,6 +14,36 @@ services:
       - cashttpd-test
     volumes:
       - ../tests/fixtures:/srv/www:ro
+      - ../tests/fixtures/sidecar-test.yaml:/tmp/cashttpd-test.yaml:ro
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:59123/server-info"]
-    command: ["serve", "--listen", "0.0.0.0", "--port", "59123", "--dir", "/srv/www"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:59123/"]
+    command: ["serve", "--listen", "0.0.0.0", "--port", "59123", "--dir", "/srv/www", "--config", "/tmp/cashttpd-test.yaml"]
+
+  curl-test:
+    image: curlimages/curl:latest
+    depends_on:
+      cashttpd-test:
+        condition: service_healthy
+    networks:
+      - cashttpd-test
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - >-
+        curl --fail --silent --show-error http://cashttpd-test:59123/
+        | grep -F 'cashttpd smoke-test fixture'
+        && curl --fail --silent --show-error http://cashttpd-test:59124/server/healthz
+        | grep -F '"status":"healthy"'
+        && curl --fail --silent --show-error
+        -H 'Authorization: Bearer test-prometheus-token'
+        http://cashttpd-test:59124/server/metrics/prometheus
+        | grep -F 'cashttpd_requests_total'
+        && test "$(curl --silent --show-error -o /dev/null -w '%{http_code}'
+        http://cashttpd-test:59124/server/metrics/prometheus)" = 401
+        && curl --fail --silent --show-error
+        -H 'Authorization: Bearer test-grafana-token'
+        http://cashttpd-test:59124/server/metrics/grafana
+        | grep -F 'cashttpd_requests_total'
+        && curl --fail --silent --show-error
+        -H 'Authorization: Bearer test-loki-token'
+        http://cashttpd-test:59124/server/metrics/loki
+        | grep -F '"enabled":false'

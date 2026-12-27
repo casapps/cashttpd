@@ -19,7 +19,7 @@ use std::sync::Arc;
 use bytes::{Buf, Bytes};
 use http_body_util::BodyExt;
 
-use super::{Request, ServeContext, MAX_REQUEST_BODY};
+use super::{MAX_REQUEST_BODY, Request, ServeContext};
 
 /// Concurrent QUIC connections accepted at once. QUIC connections are cheap
 /// to open and expensive to keep (each holds congestion-control and packet

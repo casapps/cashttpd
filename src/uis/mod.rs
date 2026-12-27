@@ -22,7 +22,7 @@ pub enum UiMode {
 /// `--version`/`--help` never render. AI.md PART 7 "Standard CLI Flags"
 /// requires `--help`/`--version` to exit 0 with their output unconditionally,
 /// and AI.md PART 14 "Runtime Model" makes `serve` a CLI-style surface.
-const CLI_FORCING_ARGS: [&str; 11] = [
+const CLI_FORCING_ARGS: [&str; 12] = [
     "serve",
     "--daemon",
     "--quiet",
@@ -34,6 +34,7 @@ const CLI_FORCING_ARGS: [&str; 11] = [
     "-h",
     "--licenses",
     "--credits",
+    "--shell",
 ];
 
 /// Selects TUI vs CLI-style output per the priority order in AI.md PART 3
@@ -67,7 +68,8 @@ pub fn detect_ui_mode(args: &[String]) -> UiMode {
     let stdout_tty = std::io::stdout().is_terminal();
     let term_dumb = std::env::var("TERM").map(|t| t == "dumb").unwrap_or(false);
     let ci = std::env::var("CI")
-        .map(|v| !v.is_empty() && v != "0" && v.to_lowercase() != "false")
+        .ok()
+        .and_then(|value| crate::supports::env::parse_bool(&value))
         .unwrap_or(false);
 
     if stdin_tty && stdout_tty && !term_dumb && !ci && !no_color {

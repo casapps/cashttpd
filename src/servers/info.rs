@@ -1,8 +1,5 @@
-//! `/server-info` diagnostics dashboard (IDEA.md "`/server-info` diagnostics
-//! dashboard"): a built-in, always-on route (never `--debug`-gated) that
-//! gives the developer running cashttpd a live Traefik/Caddy-admin/Apache-
-//! `server-status`-style overview plus an active error/issue list, without
-//! digging through log files. Everything here is in-memory aggregate state
+//! Structured diagnostics for the interactive TUI and optional sidecar.
+//! Everything here is in-memory aggregate state
 //! for *this* process only — bounded structures, no per-request history, no
 //! persistence, resets to zero on every restart (consistent with "no
 //! persisted state across restarts" elsewhere in IDEA.md). This is a
@@ -15,11 +12,11 @@
 //! credentials, `.htpasswd` hashes, or TLS private key material.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicI32, AtomicI64, AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicI32, AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use super::{html_escape, ServeOptions};
+use super::ServeOptions;
 
 /// Which pipeline stage ultimately produced a response — IDEA.md's exact
 /// handler-type breakdown list ("static file, directory listing,
@@ -63,15 +60,6 @@ pub enum IssueKind {
     BrokenStaticRef,
     ScriptFailure,
     MissingInterpreter,
-    // Documented gap (TODO.AI.md): cashttpd has no language-aware parsing of
-    // arbitrary script stderr/stdout to distinguish "missing language
-    // module" (e.g. a PHP script needing an uninstalled `mysqli` extension)
-    // from an ordinary script failure, so this variant is never constructed
-    // — such failures are recorded as `ScriptFailure` instead. Kept in the
-    // taxonomy (not removed) so it can be wired up if that detection is
-    // ever added.
-    #[allow(dead_code)]
-    MissingLanguageModule,
     FrameworkProxyError,
     AccessControlDenial,
     TlsIssue,
@@ -88,7 +76,6 @@ impl IssueKind {
             IssueKind::BrokenStaticRef => "broken static reference",
             IssueKind::ScriptFailure => "script/CGI failure",
             IssueKind::MissingInterpreter => "missing interpreter",
-            IssueKind::MissingLanguageModule => "missing language module",
             IssueKind::FrameworkProxyError => "framework proxy error",
             IssueKind::AccessControlDenial => "access-control denial",
             IssueKind::TlsIssue => "TLS/certificate issue",
@@ -501,277 +488,265 @@ impl Stats {
     }
 }
 
-/// Renders the `/server-info` dashboard page (IDEA.md "`/server-info`
-/// diagnostics dashboard"), matching the dark-themed mobile-first style of
-/// `error_page`/`error_page_with_trace` and `proxy::starting_page`.
-pub fn render_dashboard(
-    stats: &Stats,
-    opts: &ServeOptions,
-    proxy_target: Option<&super::proxy::ProxyTarget>,
-) -> String {
-    let uptime = crate::supports::format::duration(stats.started_at.elapsed().as_secs());
-    let started_at = super::format_http_date(stats.start_wall_secs);
-
-    let overview = render_overview(stats, opts, proxy_target, &uptime, &started_at);
-    let totals = render_totals(stats);
-    let handler_table = render_handler_table(stats);
-    let hot_paths = render_hot_paths(stats);
-    let issues = render_issues(stats);
-
-    format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>cashttpd /server-info</title>\
-         <style>body{{font-family:system-ui,sans-serif;margin:0;padding:2rem 1.25rem;\
-         background:#0f172a;color:#e2e8f0;min-height:100vh;box-sizing:border-box}}\
-         h1{{font-size:1.75rem;margin:0 0 1rem}}h2{{font-size:1.15rem;margin:2rem 0 .5rem;\
-         color:#94a3b8}}.card{{max-width:56rem;margin:0 auto}}\
-         .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:.75rem}}\
-         .stat{{background:#1e293b;border-radius:.5rem;padding:.75rem 1rem}}\
-         .stat .n{{font-size:1.4rem;font-weight:600}}.stat .l{{font-size:.8rem;color:#94a3b8}}\
-         table{{width:100%;border-collapse:collapse;font-size:.9rem}}\
-         th,td{{text-align:left;padding:.35rem .5rem;border-bottom:1px solid #334155}}\
-         code{{background:#334155;padding:.1rem .35rem;border-radius:.25rem;word-break:break-all}}\
-         details{{background:#1e293b;border-radius:.5rem;padding:.5rem .75rem;margin:.5rem 0}}\
-         summary{{cursor:pointer}}pre{{white-space:pre-wrap;word-break:break-word;\
-         background:#0f172a;padding:.5rem;border-radius:.35rem;overflow-x:auto}}\
-         .badge{{display:inline-block;padding:.05rem .4rem;border-radius:.25rem;\
-         font-size:.75rem;background:#334155}}</style></head><body><div class=\"card\">\
-         <h1>cashttpd /server-info</h1>{overview}{totals}{handler_table}{hot_paths}{issues}\
-         </div></body></html>"
-    )
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CountSnapshot {
+    pub label: String,
+    pub count: u64,
 }
 
-fn render_overview(
-    stats: &Stats,
-    opts: &ServeOptions,
-    proxy_target: Option<&super::proxy::ProxyTarget>,
-    uptime: &str,
-    started_at: &str,
-) -> String {
-    let proxy_line = match proxy_target {
-        Some(t) => {
-            let pid = stats.proxy_child_pid.load(Ordering::SeqCst);
-            let pid_label = if pid > 0 {
-                format!("running, pid {pid}")
-            } else {
-                "not running".to_string()
-            };
-            format!(
-                "<tr><td>Proxy target</td><td><code>{}</code> &rarr; <code>{}</code> \
-                 (prefix <code>{}</code>, {pid_label})</td></tr>",
-                html_escape(&t.kind),
-                html_escape(&t.upstream),
-                html_escape(&t.path_prefix)
-            )
-        }
-        None => "<tr><td>Proxy target</td><td>none configured</td></tr>".to_string(),
-    };
-    format!(
-        "<h2>Overview</h2><table>\
-         <tr><td>Listen</td><td><code>{}:{}</code></td></tr>\
-         <tr><td>TLS</td><td>{}</td></tr>\
-         <tr><td>Base dir</td><td><code>{}</code></td></tr>\
-         {proxy_line}\
-         <tr><td>Sandboxing / child-lifecycle posture</td><td>{}</td></tr>\
-         <tr><td>Started</td><td>{started_at}</td></tr>\
-         <tr><td>Uptime</td><td>{uptime}</td></tr>\
-         </table>",
-        html_escape(&opts.listen),
-        opts.port,
-        if opts.tls_enabled {
-            "enabled"
-        } else {
-            "disabled"
-        },
-        html_escape(&opts.base_dir.display().to_string()),
-        html_escape(stats.sandboxing_posture),
-    )
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ProxySnapshot {
+    pub kind: String,
+    pub upstream: String,
+    pub path_prefix: String,
+    pub child_pid: Option<u32>,
 }
 
-fn render_totals(stats: &Stats) -> String {
-    let total = stats.total_requests();
-    let in_flight = stats.in_flight.load(Ordering::Relaxed).max(0);
-    let active_upstream = stats.active_upstream.load(Ordering::Relaxed).max(0);
-    let rate = stats
-        .rate
-        .lock()
-        .map(|r| r.rate_per_sec(now_secs()))
-        .unwrap_or(0.0);
-    let bytes_sent = stats.bytes_sent.load(Ordering::Relaxed);
-    let bytes_received = stats.bytes_received.load(Ordering::Relaxed);
-
-    let mut by_method_rows = String::new();
-    if let Ok(m) = stats.by_method.lock() {
-        let mut entries: Vec<(&String, &u64)> = m.iter().collect();
-        entries.sort_by(|a, b| a.0.cmp(b.0));
-        for (method, count) in entries {
-            by_method_rows.push_str(&format!(
-                "<tr><td>{}</td><td>{count}</td></tr>",
-                html_escape(method)
-            ));
-        }
-    }
-
-    let mut by_status_rows = String::new();
-    if let Ok(m) = stats.by_status.lock() {
-        let mut entries: Vec<(&u16, &u64)> = m.iter().collect();
-        entries.sort_by(|a, b| a.0.cmp(b.0));
-        for (status, count) in entries {
-            by_status_rows.push_str(&format!("<tr><td>{status}</td><td>{count}</td></tr>"));
-        }
-    }
-    if let Ok(m) = stats.by_class.lock() {
-        let mut entries: Vec<(&&str, &u64)> = m.iter().collect();
-        entries.sort_by(|a, b| a.0.cmp(b.0));
-        for (class, count) in entries {
-            by_status_rows.push_str(&format!(
-                "<tr><td><span class=\"badge\">{class}</span></td><td>{count}</td></tr>"
-            ));
-        }
-    }
-
-    format!(
-        "<h2>Request/response stats</h2><div class=\"grid\">\
-         <div class=\"stat\"><div class=\"n\">{total}</div><div class=\"l\">total requests</div></div>\
-         <div class=\"stat\"><div class=\"n\">{in_flight}</div><div class=\"l\">in-flight</div></div>\
-         <div class=\"stat\"><div class=\"n\">{active_upstream}</div><div class=\"l\">active upstream conns</div></div>\
-         <div class=\"stat\"><div class=\"n\">{rate:.2}/s</div><div class=\"l\">requests/sec (60s window)</div></div>\
-         <div class=\"stat\"><div class=\"n\">{}</div><div class=\"l\">bytes sent</div></div>\
-         <div class=\"stat\"><div class=\"n\">{}</div><div class=\"l\">bytes received</div></div>\
-         </div>\
-         <table><tr><th>By method</th><th></th></tr>{by_method_rows}</table>\
-         <table><tr><th>By status</th><th></th></tr>{by_status_rows}</table>",
-        crate::supports::format::size(bytes_sent),
-        crate::supports::format::size(bytes_received),
-    )
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct HandlerSnapshot {
+    pub handler: String,
+    pub count: u64,
+    pub min_ms: u64,
+    pub avg_ms: u64,
+    pub max_ms: u64,
+    pub p50_ms: u64,
+    pub p95_ms: u64,
 }
 
-fn render_handler_table(stats: &Stats) -> String {
-    let mut rows = String::new();
-    if let Ok(m) = stats.by_handler.lock() {
-        for handler in HandlerType::ALL {
-            let Some(h) = m.get(&handler) else {
-                continue;
-            };
-            rows.push_str(&format!(
-                "<tr><td>{}</td><td>{}</td><td>{}ms</td><td>{}ms</td><td>{}ms</td>\
-                 <td>{}ms</td><td>{}ms</td></tr>",
-                handler.label(),
-                h.count,
-                h.min_ms,
-                h.avg_ms(),
-                h.max_ms,
-                h.percentile(0.50),
-                h.percentile(0.95),
-            ));
-        }
-    }
-    if rows.is_empty() {
-        return "<h2>By handler type</h2><p>No requests served yet.</p>".to_string();
-    }
-    format!(
-        "<h2>By handler type</h2><table><tr><th>Handler</th><th>Count</th><th>Min</th>\
-         <th>Avg</th><th>Max</th><th>p50</th><th>p95</th></tr>{rows}</table>"
-    )
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct PathCountSnapshot {
+    pub path: String,
+    pub count: u64,
 }
 
-fn render_hot_paths(stats: &Stats) -> String {
-    let top = stats
-        .top_paths
-        .lock()
-        .map(|p| p.top(10))
-        .unwrap_or_default();
-    let top_errors = stats
-        .top_error_paths
-        .lock()
-        .map(|p| p.top(10))
-        .unwrap_or_default();
-
-    let rows = |entries: &[(String, u64)]| -> String {
-        entries
-            .iter()
-            .map(|(p, c)| {
-                format!(
-                    "<tr><td><code>{}</code></td><td>{c}</td></tr>",
-                    html_escape(p)
-                )
-            })
-            .collect()
-    };
-
-    format!(
-        "<h2>Hot paths</h2><table><tr><th>Most requested</th><th>Hits</th></tr>{}</table>\
-         <table><tr><th>Most error-prone</th><th>Errors</th></tr>{}</table>",
-        rows(&top),
-        rows(&top_errors),
-    )
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct OccurrenceSnapshot {
+    pub unix_secs: u64,
+    pub method: String,
+    pub path: String,
+    pub target: String,
+    pub status: u16,
+    pub referer: Option<String>,
 }
 
-fn render_cause_detail(g: &IssueGroup) -> String {
-    if matches!(
-        g.kind,
-        IssueKind::ScriptFailure | IssueKind::MissingLanguageModule
-    ) {
-        format!("<pre>{}</pre>", html_escape(&g.cause))
-    } else {
-        html_escape(&g.cause)
-    }
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct IssueSnapshot {
+    pub kind: String,
+    pub path: String,
+    pub cause_summary: String,
+    pub cause: String,
+    pub count: u64,
+    pub last_seen: u64,
+    pub occurrences: Vec<OccurrenceSnapshot>,
 }
 
-fn render_issues(stats: &Stats) -> String {
-    let Ok(issues) = stats.issues.lock() else {
-        return String::new();
-    };
-    if issues.groups.is_empty() {
-        return "<h2>Issues</h2><p>No issues recorded since start.</p>".to_string();
-    }
-    let mut groups: Vec<(&(IssueKind, String, String), &IssueGroup)> =
-        issues.groups.iter().collect();
-    groups.sort_by_key(|(_, g)| std::cmp::Reverse(g.last_seen));
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct DiagnosticsSnapshot {
+    pub started_at: String,
+    pub uptime_seconds: u64,
+    pub listen: String,
+    pub port: u16,
+    pub tls_enabled: bool,
+    pub base_dir: String,
+    pub sandboxing_posture: String,
+    pub proxy: Option<ProxySnapshot>,
+    pub total_requests: u64,
+    pub in_flight: u64,
+    pub active_upstream: u64,
+    pub requests_per_second: f64,
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+    pub by_method: Vec<CountSnapshot>,
+    pub by_status: Vec<CountSnapshot>,
+    pub by_status_class: Vec<CountSnapshot>,
+    pub handlers: Vec<HandlerSnapshot>,
+    pub hot_paths: Vec<PathCountSnapshot>,
+    pub error_paths: Vec<PathCountSnapshot>,
+    pub issues: Vec<IssueSnapshot>,
+}
 
-    let body: String = groups
-        .iter()
-        .map(|(key, g)| {
-            let path = &key.1;
-            let occurrences: String = g
-                .occurrences
-                .iter()
-                .rev()
-                .map(|o| {
-                    let referer = o
-                        .referer
-                        .as_deref()
-                        .map(|r| format!(" (referred from <code>{}</code>)", html_escape(r)))
-                        .unwrap_or_default();
-                    format!(
-                        "<tr><td>{}</td><td>{}</td><td><code>{}</code></td>\
-                         <td><code>{}</code></td><td>{}</td><td>{referer}</td></tr>",
-                        super::format_http_date(o.unix_secs),
-                        html_escape(&o.method),
-                        html_escape(&o.path),
-                        html_escape(&o.target),
-                        o.status,
-                    )
-                })
-                .collect();
-            format!(
-                "<details><summary>[{}] <code>{}</code> &mdash; {} \
-                 (&times;{}, last seen {})</summary>\
-                 <p>{}</p>\
-                 <table><tr><th>When</th><th>Method</th><th>Path</th><th>Target</th>\
-                 <th>Status</th><th>Referer</th></tr>{occurrences}</table></details>",
-                g.kind.label(),
-                html_escape(path),
-                html_escape(&g.cause_summary()),
-                g.count,
-                super::format_http_date(g.last_seen),
-                render_cause_detail(g),
-            )
+fn rfc3339_timestamp(unix_secs: u64) -> String {
+    let timestamp = i64::try_from(unix_secs).unwrap_or(i64::MAX);
+    time::OffsetDateTime::from_unix_timestamp(timestamp)
+        .ok()
+        .and_then(|datetime| {
+            datetime
+                .format(&time::format_description::well_known::Rfc3339)
+                .ok()
         })
-        .collect();
+        .unwrap_or_else(|| "1970-01-01T00:00:00Z".to_string())
+}
 
-    format!("<h2>Issues</h2>{body}")
+impl Stats {
+    pub fn snapshot(
+        &self,
+        opts: &ServeOptions,
+        proxy_target: Option<&super::proxy::ProxyTarget>,
+    ) -> DiagnosticsSnapshot {
+        let by_method = self
+            .by_method
+            .lock()
+            .map(|counts| {
+                let mut values: Vec<_> = counts
+                    .iter()
+                    .map(|(label, count)| CountSnapshot {
+                        label: label.clone(),
+                        count: *count,
+                    })
+                    .collect();
+                values.sort_by(|a, b| a.label.cmp(&b.label));
+                values
+            })
+            .unwrap_or_default();
+        let by_status = self
+            .by_status
+            .lock()
+            .map(|counts| {
+                let mut values: Vec<_> = counts
+                    .iter()
+                    .map(|(label, count)| CountSnapshot {
+                        label: label.to_string(),
+                        count: *count,
+                    })
+                    .collect();
+                values.sort_by(|a, b| {
+                    a.label
+                        .parse::<u16>()
+                        .unwrap_or_default()
+                        .cmp(&b.label.parse::<u16>().unwrap_or_default())
+                });
+                values
+            })
+            .unwrap_or_default();
+        let by_status_class = self
+            .by_class
+            .lock()
+            .map(|counts| {
+                let mut values: Vec<_> = counts
+                    .iter()
+                    .map(|(label, count)| CountSnapshot {
+                        label: (*label).to_string(),
+                        count: *count,
+                    })
+                    .collect();
+                values.sort_by(|a, b| a.label.cmp(&b.label));
+                values
+            })
+            .unwrap_or_default();
+        let handlers = self
+            .by_handler
+            .lock()
+            .map(|counts| {
+                HandlerType::ALL
+                    .iter()
+                    .filter_map(|handler| {
+                        counts.get(handler).map(|value| HandlerSnapshot {
+                            handler: handler.label().to_string(),
+                            count: value.count,
+                            min_ms: value.min_ms,
+                            avg_ms: value.avg_ms(),
+                            max_ms: value.max_ms,
+                            p50_ms: value.percentile(0.50),
+                            p95_ms: value.percentile(0.95),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let hot_paths = self
+            .top_paths
+            .lock()
+            .map(|paths| {
+                paths
+                    .top(10)
+                    .into_iter()
+                    .map(|(path, count)| PathCountSnapshot { path, count })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let error_paths = self
+            .top_error_paths
+            .lock()
+            .map(|paths| {
+                paths
+                    .top(10)
+                    .into_iter()
+                    .map(|(path, count)| PathCountSnapshot { path, count })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let issues = self
+            .issues
+            .lock()
+            .map(|issues| {
+                let mut values: Vec<_> = issues
+                    .groups
+                    .iter()
+                    .map(|((_, path, _), group)| IssueSnapshot {
+                        kind: group.kind.label().to_string(),
+                        path: path.clone(),
+                        cause_summary: group.cause_summary(),
+                        cause: group.cause.clone(),
+                        count: group.count,
+                        last_seen: group.last_seen,
+                        occurrences: group
+                            .occurrences
+                            .iter()
+                            .rev()
+                            .map(|occurrence| OccurrenceSnapshot {
+                                unix_secs: occurrence.unix_secs,
+                                method: occurrence.method.clone(),
+                                path: occurrence.path.clone(),
+                                target: occurrence.target.clone(),
+                                status: occurrence.status,
+                                referer: occurrence.referer.clone(),
+                            })
+                            .collect(),
+                    })
+                    .collect();
+                values.sort_by_key(|value| std::cmp::Reverse(value.last_seen));
+                values
+            })
+            .unwrap_or_default();
+        let proxy = proxy_target.map(|target| {
+            let pid = self.proxy_child_pid.load(Ordering::SeqCst);
+            ProxySnapshot {
+                kind: target.kind.clone(),
+                upstream: target.upstream.clone(),
+                path_prefix: target.path_prefix.clone(),
+                child_pid: (pid > 0).then_some(pid as u32),
+            }
+        });
+        let uptime_seconds = self.started_at.elapsed().as_secs();
+
+        DiagnosticsSnapshot {
+            started_at: rfc3339_timestamp(self.start_wall_secs),
+            uptime_seconds,
+            listen: opts.listen.clone(),
+            port: opts.port,
+            tls_enabled: opts.tls_enabled,
+            base_dir: opts.base_dir.display().to_string(),
+            sandboxing_posture: self.sandboxing_posture.to_string(),
+            proxy,
+            total_requests: self.total_requests.load(Ordering::Relaxed),
+            in_flight: self.in_flight.load(Ordering::Relaxed).max(0) as u64,
+            active_upstream: self.active_upstream.load(Ordering::Relaxed).max(0) as u64,
+            requests_per_second: self
+                .rate
+                .lock()
+                .map(|rate| rate.rate_per_sec(now_secs()))
+                .unwrap_or(0.0),
+            bytes_sent: self.bytes_sent.load(Ordering::Relaxed),
+            bytes_received: self.bytes_received.load(Ordering::Relaxed),
+            by_method,
+            by_status,
+            by_status_class,
+            handlers,
+            hot_paths,
+            error_paths,
+            issues,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -793,11 +768,19 @@ mod tests {
             script_handlers: Default::default(),
             proxy: Default::default(),
             logging_access_format: "combined".to_string(),
-            logging_access_rotate: "daily".to_string(),
-            logging_access_keep: "30d".to_string(),
+            logging_access_rotate: "weekly,50MB".to_string(),
+            logging_access_keep: "none".to_string(),
             logging_error_format: "standard".to_string(),
-            logging_error_rotate: "daily".to_string(),
-            logging_error_keep: "30d".to_string(),
+            logging_error_rotate: "weekly,50MB".to_string(),
+            logging_error_keep: "none".to_string(),
+            theme: crate::configs::ThemePreference::Dark,
+            output_color: None,
+            output_emoji: None,
+            shutdown_timeout_secs: 30,
+            sidecar_enabled: false,
+            sidecar_address: "127.0.0.1".to_string(),
+            sidecar_port: None,
+            sidecar_tokens: Default::default(),
             ssi_extensions: crate::configs::builtin_ssi_extensions(),
             security_headers: crate::configs::builtin_security_headers(
                 false,
@@ -912,16 +895,19 @@ mod tests {
     }
 
     #[test]
-    fn render_dashboard_does_not_panic_on_empty_stats() {
+    fn snapshot_preserves_empty_diagnostics_state() {
         let stats = Stats::new("unavailable on this platform");
         let opts = test_opts();
-        let html = render_dashboard(&stats, &opts, None);
-        assert!(html.contains("/server-info"));
-        assert!(html.contains("No issues recorded"));
+        let snapshot = stats.snapshot(&opts, None);
+        assert_eq!(snapshot.total_requests, 0);
+        assert_eq!(snapshot.listen, "127.0.0.1");
+        assert!(snapshot.handlers.is_empty());
+        assert!(snapshot.hot_paths.is_empty());
+        assert!(snapshot.issues.is_empty());
     }
 
     #[test]
-    fn render_dashboard_does_not_panic_on_populated_stats() {
+    fn snapshot_preserves_totals_handlers_paths_and_issue_occurrences() {
         let stats = Stats::new("active (best-effort)");
         let opts = test_opts();
         stats.record_totals("GET", "/index.html", 200, 512, 0);
@@ -944,7 +930,7 @@ mod tests {
             "GET",
             "/base/cgi-bin/broken.pl",
             500,
-            None,
+            Some("/index.html".to_string()),
         );
         let target = super::super::proxy::ProxyTarget {
             kind: "vite".to_string(),
@@ -953,11 +939,43 @@ mod tests {
             path_prefix: "/".to_string(),
         };
         stats.set_proxy_child_pid(1234);
-        let html = render_dashboard(&stats, &opts, Some(&target));
-        assert!(html.contains("missing.css"));
-        assert!(html.contains("some stderr output"));
-        assert!(html.contains("1234"));
-        assert!(html.contains("vite"));
+        let snapshot = stats.snapshot(&opts, Some(&target));
+        assert_eq!(snapshot.total_requests, 2);
+        assert_eq!(snapshot.by_method[0].label, "GET");
+        assert_eq!(snapshot.by_method[0].count, 2);
+        assert!(
+            snapshot
+                .handlers
+                .iter()
+                .any(|handler| { handler.handler == "static file" && handler.count == 1 })
+        );
+        assert!(
+            snapshot
+                .hot_paths
+                .iter()
+                .any(|path| path.path == "/index.html")
+        );
+        assert!(
+            snapshot
+                .error_paths
+                .iter()
+                .any(|path| path.path == "/missing.css")
+        );
+        let issue = snapshot
+            .issues
+            .iter()
+            .find(|issue| issue.path == "/cgi-bin/broken.pl")
+            .unwrap();
+        assert_eq!(issue.count, 1);
+        assert!(issue.cause.contains("some stderr output"));
+        let occurrence = issue.occurrences.first().unwrap();
+        assert_eq!(occurrence.method, "GET");
+        assert_eq!(occurrence.path, "/cgi-bin/broken.pl");
+        assert_eq!(occurrence.target, "/base/cgi-bin/broken.pl");
+        assert_eq!(occurrence.status, 500);
+        assert_eq!(occurrence.referer.as_deref(), Some("/index.html"));
+        assert_eq!(snapshot.proxy.unwrap().child_pid, Some(1234));
+        assert_eq!(snapshot.issues.len(), 2);
     }
 
     #[test]

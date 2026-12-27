@@ -4492,6 +4492,7 @@ DEALINGS IN THE SOFTWARE.
 - rustversion 1.0.23
 - serde 1.0.230
 - serde_core 1.0.230
+- serde_derive 1.0.230
 - serde_json 1.0.157
 - serde_norway 0.9.42
 - syn 2.0.119
@@ -5029,5 +5030,3 @@ the following restrictions:
 
 3. This notice may not be removed or altered from any source distribution.
 ```
-
-

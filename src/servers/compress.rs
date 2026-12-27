@@ -29,7 +29,7 @@ use bytes::Bytes;
 use http::header;
 use hyper::Response;
 
-use super::{full_body, Body};
+use super::{Body, full_body};
 
 /// The content codings this server can produce, in the preference order
 /// IDEA.md specifies. Brotli wins over gzip whenever the client accepts
@@ -176,12 +176,9 @@ pub fn encode(encoding: Encoding, data: &[u8]) -> std::io::Result<Vec<u8>> {
 /// not qualify is left exactly as it was, so this is safe to call on every
 /// response from every handler.
 ///
-/// The body is replaced wholesale rather than wrapped in a streaming
-/// encoder, which is why only fully-buffered bodies are eligible: a relayed
-/// upstream body has no exact size hint and must not be collected into
-/// memory, since its length is unbounded. That case is a documented gap
-/// (see TODO.AI.md), not silent breakage — the response still goes out, it
-/// just goes out uncompressed.
+/// Unknown-length streamed bodies are not collected, since their size is
+/// unbounded. They remain uncompressed and carry an explicit response header
+/// so callers can distinguish the bounded-memory fallback.
 pub async fn maybe_compress(response: &mut Response<Body>, accept_encoding: Option<&str>) {
     // `Vary` is correct regardless of the outcome: the response body this
     // server produced does depend on `Accept-Encoding`, so a cache keyed
@@ -214,6 +211,10 @@ pub async fn maybe_compress(response: &mut Response<Body>, accept_encoding: Opti
 
     use hyper::body::Body as _;
     let Some(exact) = response.body().size_hint().exact() else {
+        response.headers_mut().insert(
+            "x-cashttpd-compression",
+            http::HeaderValue::from_static("skipped-unknown-length"),
+        );
         return;
     };
     if (exact as usize) < MIN_COMPRESSIBLE_BODY {
@@ -442,5 +443,45 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(decoded, data);
+    }
+
+    struct UnknownBody(Option<Bytes>);
+
+    impl hyper::body::Body for UnknownBody {
+        type Data = Bytes;
+        type Error = std::io::Error;
+
+        fn poll_frame(
+            mut self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+            std::task::Poll::Ready(self.0.take().map(|data| Ok(hyper::body::Frame::data(data))))
+        }
+    }
+
+    #[tokio::test]
+    async fn unknown_length_body_is_preserved_with_visible_compression_fallback() {
+        use http_body_util::BodyExt;
+
+        let data = Bytes::from(filler());
+        let body = UnknownBody(Some(data.clone())).boxed();
+        let mut response = Response::builder()
+            .status(200)
+            .header("content-type", "text/html; charset=utf-8")
+            .body(body)
+            .unwrap();
+        maybe_compress(&mut response, Some("gzip")).await;
+
+        assert!(!response.headers().contains_key(header::CONTENT_ENCODING));
+        assert_eq!(
+            response.headers()["x-cashttpd-compression"],
+            "skipped-unknown-length"
+        );
+        let sent = std::mem::replace(response.body_mut(), full_body(Bytes::new()))
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes();
+        assert_eq!(sent, data);
     }
 }

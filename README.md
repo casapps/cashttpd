@@ -44,8 +44,9 @@ no installer, no runtime dependencies beyond the kernel.
 cashttpd serve --dir ./my-project
 ```
 
-By default this binds to the loopback address on HTTP port 80, or HTTPS port
-443 when TLS is enabled. See `cashttpd serve --help` for the server options.
+By default this binds a dual-stack wildcard listener on HTTP port 80, or HTTPS
+port 443 when TLS is enabled. Set `listen` or `--listen` to narrow the bind.
+See `cashttpd serve --help` for the server options.
 
 ## Shell completions
 
@@ -103,6 +104,16 @@ The service token keys are `daemon.sidecar.token.prometheus`,
 to have it generated on first start and stored with owner-only permissions.
 Sidecar authentication is independent for each service and does not change
 authentication or request handling on the protocol listener.
+
+The unauthenticated health route is `GET /server/healthz`; it returns JSON
+with `status`, `version`, `uptime`, and an RFC 3339 `timestamp`. Prometheus
+metrics are available at `GET /server/metrics/prometheus`, an importable
+Grafana dashboard at `/server/metrics/grafana`, and local Loki sink delivery
+status at `/server/metrics/loki`. Every metrics route requires its matching
+service token in `Authorization: Bearer <token>`; missing or invalid tokens
+return `401`, and unknown services return `404`. The Loki status response
+contains only `enabled`, `last_success`, and `last_error` fields, never log
+content or credentials.
 
 The server configuration also reads these optional environment variables:
 

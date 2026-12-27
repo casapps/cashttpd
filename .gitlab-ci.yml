@@ -67,7 +67,13 @@ secret-scan:
   variables:
     GIT_DEPTH: 0
   script:
-    - trufflehog git file://. --since-commit "$CI_COMMIT_BEFORE_SHA" --to-commit "$CI_COMMIT_SHA" --only-verified --fail
+    - |
+      ZERO=0000000000000000000000000000000000000000
+      if [ "$CI_PIPELINE_SOURCE" = "push" ] && [ "$CI_COMMIT_BEFORE_SHA" != "$ZERO" ]; then
+        trufflehog git file://. --since-commit "$CI_COMMIT_BEFORE_SHA" --to-commit "$CI_COMMIT_SHA" --results=verified,unknown --exclude-paths=.github/trufflehog-exclude.txt --fail
+      else
+        trufflehog git file://. --results=verified --exclude-paths=.github/trufflehog-exclude.txt --fail
+      fi
 
 workflow-policy:
   stage: security
@@ -232,36 +238,58 @@ release-sbom:
   services:
     - docker:dind
   before_script:
-    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
-    # The whole builder stage is QEMU-emulated for a foreign target platform
-    # (casjaysdev/rust:latest has no cross-compile linker installed), same
-    # as the Alpine runtime stage.
     - |
+      set -eu
+      docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY" <<EOF
+      $CI_REGISTRY_PASSWORD
+      EOF
       PROJECT_NAME="$CI_PROJECT_NAME"
       PROJECT_IMAGE="tonistiigi/binfmt:latest"
-      # Privileged mode registers QEMU interpreters for the multi-architecture build.
       docker run --rm --no-healthcheck --privileged \
         --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
         --memory=8g --cpus=4 --cpu-shares=1024 \
         "$PROJECT_IMAGE" --install all
-    - docker buildx create --use --name "${CI_PROJECT_NAME}-builder"
-    - |
-      VERSION="${CI_COMMIT_TAG:-devel}"
-      case "$VERSION" in v*|V*) VERSION="${VERSION#?}" ;; esac
-      export VERSION
-    - export COMMIT_ID="$CI_COMMIT_SHA"
-    # Captured ONCE; BUILD_DATE is derived from it, never independently
-    # captured (AI.md PART 6 "Build Metadata").
-    - export BUILD_EPOCH="$(date -u +%s)"
-    - export BUILD_DATE="$(date -u -d "@$BUILD_EPOCH" +%Y-%m-%dT%H:%M:%SZ)"
-    # All image metadata is applied as OCI annotations on the manifest index,
-    # never as LABEL blocks (AI.md PART 5 "OCI Annotations (No LABEL Policy)").
-    # No hardcoded org, project name, or registry value — every value comes
-    # from GitLab's own CI context (AI.md PART 5 "Portability Rule").
-    # Annotation values contain spaces, so they are carried in the shell's
-    # positional parameters ("$@") rather than a single word-split variable.
-    - |
-      set -- \
+      docker buildx create --use --name "${CI_PROJECT_NAME}-builder"
+      COMMIT_ID="$CI_COMMIT_SHA"
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then
+        case "$CI_COMMIT_TAG" in
+          *-beta)
+            if ! printf '%s\n' "$CI_COMMIT_TAG" | grep -Eq '^[vV]?[0-9]+\.[0-9]+\.[0-9]+-beta$'; then
+              echo "Invalid beta release tag: $CI_COMMIT_TAG" >&2
+              exit 1
+            fi
+            VERSION="${CI_COMMIT_TAG#[vV]}"
+            TAGS="$CI_REGISTRY_IMAGE:beta"
+            ;;
+          *)
+            if ! printf '%s\n' "$CI_COMMIT_TAG" | grep -Eq '^[vV]?[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "Invalid stable release tag: $CI_COMMIT_TAG" >&2
+              exit 1
+            fi
+            VERSION="${CI_COMMIT_TAG#[vV]}"
+            BUILD_EPOCH="$(date -u +%s)"
+            YYMM="$(date -u -d "@$BUILD_EPOCH" +%y%m)"
+            TAGS="$CI_REGISTRY_IMAGE:$VERSION,$CI_REGISTRY_IMAGE:latest,$CI_REGISTRY_IMAGE:$YYMM"
+            ;;
+        esac
+      else
+        VERSION="$(printf %.7s "$COMMIT_ID")"
+        TAGS="$CI_REGISTRY_IMAGE:$VERSION"
+      fi
+      if [ "${CI_JOB_NAME:-}" = "publish-devel-image" ]; then
+        TAGS="$CI_REGISTRY_IMAGE:devel"
+      fi
+      BUILD_EPOCH="${BUILD_EPOCH:-$(date -u +%s)}"
+      BUILD_DATE="$(date -u -d "@$BUILD_EPOCH" +%Y-%m-%dT%H:%M:%SZ)"
+      export VERSION COMMIT_ID BUILD_EPOCH BUILD_DATE TAGS
+      set --
+      old_ifs="$IFS"
+      IFS=,
+      for image_tag in $TAGS; do
+        set -- "$@" --tag "$image_tag"
+      done
+      IFS="$old_ifs"
+      set -- "$@" \
         --annotation "index,manifest:maintainer=$CI_PROJECT_NAMESPACE <$CI_PROJECT_NAMESPACE@casjay.pro>" \
         --annotation "index,manifest:org.opencontainers.image.vendor=$CI_PROJECT_NAMESPACE" \
         --annotation "index,manifest:org.opencontainers.image.authors=$CI_PROJECT_NAMESPACE" \
@@ -276,53 +304,75 @@ release-sbom:
         --annotation "index,manifest:org.opencontainers.image.created=$BUILD_DATE" \
         --annotation "index,manifest:org.opencontainers.image.version=$VERSION" \
         --annotation "index,manifest:org.opencontainers.image.schema-version=$VERSION" \
-        --annotation "index,manifest:org.opencontainers.image.revision=$CI_COMMIT_SHA" \
+        --annotation "index,manifest:org.opencontainers.image.revision=$COMMIT_ID" \
         --annotation "index,manifest:com.github.containers.toolbox=false"
+      if [ -n "${DOCKER_USERNAME:-}" ]; then
+        docker login -u "$DOCKER_USERNAME" --password-stdin "${DOCKER_REGISTRY:-docker.io}" <<EOF
+      $DOCKER_TOKEN
+      EOF
+      fi
 
 publish-image:
   extends: .publish-image
   stage: release
   rules:
     - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH == "main"'
   script:
     - |
+      set -eu
       docker buildx build --push \
         -f docker/Dockerfile \
         --platform linux/amd64,linux/arm64 \
         --provenance=false \
         --build-arg "VERSION=$VERSION" \
         --build-arg "BUILD_EPOCH=$BUILD_EPOCH" \
-        --build-arg "COMMIT_ID=$CI_COMMIT_SHA" \
+        --build-arg "BUILD_DATE=$BUILD_DATE" \
+        --build-arg "COMMIT_ID=$COMMIT_ID" \
         --build-arg "PROJECT_ORG=$CI_PROJECT_NAMESPACE" \
         --build-arg "PROJECT_NAME=$CI_PROJECT_NAME" \
         "$@" \
-        -t "$CI_REGISTRY_IMAGE:latest" \
-        -t "$CI_REGISTRY_IMAGE:$VERSION" \
         .
+      if [ -n "${DOCKER_USERNAME:-}" ]; then
+        registry="${DOCKER_REGISTRY:-docker.io}"
+        org="${DOCKER_ORG:-$DOCKER_USERNAME}"
+        destination="$(printf '%s' "$registry/$org/$CI_PROJECT_NAME" | tr '[:upper:]' '[:lower:]')"
+        old_ifs="$IFS"
+        IFS=,
+        for image_tag in $TAGS; do
+          docker buildx imagetools create -t "$destination:${image_tag##*:}" "$image_tag"
+        done
+        IFS="$old_ifs"
+      fi
 
 publish-devel-image:
   extends: .publish-image
   stage: release
-  # `docker/docker-compose.dev.yml` runs the `:devel` tag, so the default
-  # branch publishes it. Tagged pipelines publish `:latest` / `:$VERSION`
-  # via publish-image instead.
   rules:
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      exists:
+        - docker/Dockerfile.dev
   script:
     - |
-      set -euo pipefail
+      set -eu
       docker buildx build --push \
         -f docker/Dockerfile.dev \
         --platform linux/amd64,linux/arm64 \
         --provenance=false \
         --build-arg "VERSION=$VERSION" \
-        --build-arg "COMMIT_ID=$COMMIT_ID" \
         --build-arg "BUILD_EPOCH=$BUILD_EPOCH" \
+        --build-arg "BUILD_DATE=$BUILD_DATE" \
+        --build-arg "COMMIT_ID=$COMMIT_ID" \
         --build-arg "PROJECT_ORG=$CI_PROJECT_NAMESPACE" \
         --build-arg "PROJECT_NAME=$CI_PROJECT_NAME" \
         "$@" \
-        -t "$CI_REGISTRY_IMAGE:devel" \
         .
+      if [ -n "${DOCKER_USERNAME:-}" ]; then
+        registry="${DOCKER_REGISTRY:-docker.io}"
+        org="${DOCKER_ORG:-$DOCKER_USERNAME}"
+        destination="$(printf '%s' "$registry/$org/$CI_PROJECT_NAME" | tr '[:upper:]' '[:lower:]')"
+        docker buildx imagetools create -t "$destination:devel" "$CI_REGISTRY_IMAGE:devel"
+      fi
 
 release-publish:
   stage: release

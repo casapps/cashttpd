@@ -1,0 +1,9 @@
+daemon:
+  sidecar:
+    enabled: true
+    address: 0.0.0.0
+    port: 59124
+    token:
+      prometheus: test-prometheus-token
+      grafana: test-grafana-token
+      loki: test-loki-token

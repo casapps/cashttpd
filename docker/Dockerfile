@@ -16,7 +16,9 @@ ARG BUILD_EPOCH=0
 # aarch64-unknown-linux-musl` fails building `aws-lc-rs`'s C dependencies. Native
 # per-platform build with an explicit `--target` (below) keeps this correct
 # even though it is slower than a genuine cross-compile.
+# hadolint ignore=DL3007
 FROM casjaysdev/rust:latest AS builder
+SHELL ["/bin/ash", "-o", "pipefail", "-c"]
 ARG PROJECT_NAME
 # Build metadata is embedded by build.rs. BUILD_DATE is for image metadata
 # only and is never passed to Cargo.
@@ -49,6 +51,7 @@ COPY . .
 # file, so its indirect targets (libgcc_s.so.1, libgcc.a) must also be
 # reachable from the same searched directory, hence the extra symlinks
 # below.
+# hadolint ignore=DL3018
 RUN apk add --no-cache gcc musl-dev
 RUN set -eu; \
     case "$(uname -m)" in \
@@ -68,11 +71,16 @@ RUN set -eu; \
     mkdir -p /out; \
     cp "target/${RUST_TARGET}/release/${PROJECT_NAME}" "/out/${PROJECT_NAME}"
 
+# hadolint ignore=DL3007
 FROM alpine:latest AS runtime
+SHELL ["/bin/ash", "-o", "pipefail", "-c"]
 ARG PROJECT_ORG
 ARG PROJECT_NAME
 ENV PROJECT_NAME=${PROJECT_NAME}
+ENV XDG_STATE_HOME=/tmp/state
+ENV XDG_CONFIG_HOME=/tmp/config
 
+# hadolint ignore=DL3018
 RUN apk add --no-cache tini ca-certificates \
     php84 php84-cgi python3 perl lua5.4 ruby tor \
  && apk upgrade --no-cache \
@@ -104,7 +112,7 @@ EXPOSE 8080
 STOPSIGNAL SIGTERM
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD wget -q -O /dev/null http://127.0.0.1:8080/server-info || exit 1
+  CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
 
 ENTRYPOINT [ "tini", "-p", "SIGTERM", "--", "/usr/local/bin/entrypoint.sh" ]
 CMD [ "serve", "--listen", "0.0.0.0", "--port", "8080" ]
