@@ -32,7 +32,7 @@ CARGO_DOCKER := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthcheck
 	$(PROJECT_IMAGE)
 
 .DEFAULT_GOAL := help
-.PHONY: build release docker test clean help
+.PHONY: build release docker lint test clean help
 
 build:
 	@mkdir -p "$(CARGO_CACHE)/registry" "$(CARGO_CACHE)/git" "$(CARGO_TARGET)" "$(BINDIR)"
@@ -74,9 +74,14 @@ docker:
 		--annotation "manifest:org.opencontainers.image.revision=$(COMMIT_ID)" \
 		-t $(PROJECT_NAME):$(VERSION) -t $(PROJECT_NAME):latest .
 
+lint:
+	@mkdir -p "$(CARGO_CACHE)/registry" "$(CARGO_CACHE)/git" "$(CARGO_TARGET)"
+	$(CARGO_DOCKER) sh -c '{ [ "$$(du -sm "$(CARGO_TARGET)" | cut -f1)" -lt $(CARGO_TARGET_MAX_MB) ] || find "$(CARGO_TARGET)" -mindepth 1 -delete; } && cargo clippy --workspace --all-targets --all-features -- -D warnings'
+
 test:
 	@mkdir -p "$(CARGO_CACHE)/registry" "$(CARGO_CACHE)/git" "$(CARGO_TARGET)"
 	$(CARGO_DOCKER) sh -c '{ [ "$$(du -sm "$(CARGO_TARGET)" | cut -f1)" -lt $(CARGO_TARGET_MAX_MB) ] || find "$(CARGO_TARGET)" -mindepth 1 -delete; } && cargo fmt --all --check && RUST_TEST_THREADS=1 cargo llvm-cov --workspace --all-features --fail-under-lines $(COVERAGE_MINIMUM)'
+	bash "$(PWD)/tests/run-interop.sh"
 
 clean:
 	@mkdir -p "$(CARGO_CACHE)/registry" "$(CARGO_CACHE)/git" "$(CARGO_TARGET)"
@@ -87,6 +92,7 @@ help:
 	@echo "  build   Build the debug binary into the project temp directory"
 	@echo "  release Build static release binaries and aggregate checksums"
 	@echo "  docker  Build the local production image"
-	@echo "  test    Format check, run workspace tests, and enforce $(COVERAGE_MINIMUM)% coverage"
+	@echo "  lint    Run workspace Clippy in the project Docker image"
+	@echo "  test    Format, run workspace coverage, and execute Docker interoperability tests"
 	@echo "  clean   Remove this project's Cargo target artifacts"
 	@echo "  help    Show this list"

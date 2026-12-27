@@ -50,6 +50,12 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
       - run: cargo test --workspace --all-features
 
+  interop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+      - run: bash tests/run-interop.sh
+
   coverage:
     runs-on: ubuntu-latest
     container:

@@ -1028,6 +1028,10 @@ pub fn load(cli: &CliOverrides, autogenerate: bool) -> io::Result<Resolved> {
 /// creating or modifying files.
 pub fn validate(cli: &CliOverrides) -> Result<(), String> {
     let resolved = load(cli, false).map_err(|err| err.to_string())?;
+    validate_resolved(&resolved)
+}
+
+pub fn validate_resolved(resolved: &Resolved) -> Result<(), String> {
     if resolved.listen.trim().is_empty() {
         return Err("listen address must not be empty".to_string());
     }

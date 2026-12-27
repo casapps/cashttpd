@@ -116,10 +116,17 @@ fn resolve_certificate(
     if is_public_addr(listen) {
         match acme::obtain_certificate(fqdn, dir) {
             Ok(()) => {
-                if let Ok(loaded) =
-                    load_cert_key(&dir.join("fullchain.pem"), &dir.join("privkey.pem"))
-                {
-                    return Ok(loaded);
+                let fullchain = dir.join("fullchain.pem");
+                let privkey = dir.join("privkey.pem");
+                match crate::platforms::prepare_service_tls_dir(dir, &fullchain, &privkey) {
+                    Ok(()) => {
+                        if let Ok(loaded) = load_cert_key(&fullchain, &privkey) {
+                            return Ok(loaded);
+                        }
+                    }
+                    Err(err) => log_warning(&format!(
+                        "could not prepare ACME certificate files for service-user reload: {err}; falling back to a self-signed certificate"
+                    )),
                 }
             }
             Err(err) => {
@@ -131,7 +138,10 @@ fn resolve_certificate(
     }
 
     generate_self_signed(fqdn, dir)?;
-    load_cert_key(&dir.join("fullchain.pem"), &dir.join("privkey.pem"))
+    let fullchain = dir.join("fullchain.pem");
+    let privkey = dir.join("privkey.pem");
+    crate::platforms::prepare_service_tls_dir(dir, &fullchain, &privkey)?;
+    load_cert_key(&fullchain, &privkey)
 }
 
 /// Tier 1: scan `/etc/letsencrypt/live/**`, resolving each `live/{name}`
@@ -937,14 +947,50 @@ mod tests {
 
     #[test]
     fn self_signed_cert_round_trips_and_parses_as_valid() {
-        let dir = std::env::temp_dir().join(format!("cashttpd-tls-test-{}", std::process::id()));
+        let temp_root = std::env::var_os("TMPDIR")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(std::path::PathBuf::from)
+                    .map(|home| home.join(".local/tmp"))
+            })
+            .expect("tests need TMPDIR or HOME for project-scoped temporary files");
+        let dir = temp_root
+            .join("casapps/cashttpd/runs")
+            .join(format!("cashttpd-tls-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         generate_self_signed("example.test", &dir).unwrap();
+        let fullchain = dir.join("fullchain.pem");
+        let private_key = dir.join("privkey.pem");
+        crate::platforms::prepare_service_tls_dir(&dir, &fullchain, &private_key).unwrap();
 
-        let (chain, _key) =
-            load_cert_key(&dir.join("fullchain.pem"), &dir.join("privkey.pem")).unwrap();
+        let (chain, _key) = load_cert_key(&fullchain, &private_key).unwrap();
         assert!(!chain.is_empty());
         assert!(cert_is_currently_valid(chain[0].as_ref()));
+        #[cfg(unix)]
+        {
+            use nix::unistd::Uid;
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+            let expected_uid = if Uid::effective().is_root() {
+                8877
+            } else {
+                Uid::effective().as_raw()
+            };
+            assert_eq!(
+                std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(std::fs::metadata(&private_key).unwrap().uid(), expected_uid);
+            assert_eq!(
+                std::fs::metadata(&private_key)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
 
         std::fs::remove_dir_all(&dir).ok();
     }

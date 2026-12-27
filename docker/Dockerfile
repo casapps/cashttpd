@@ -77,6 +77,7 @@ SHELL ["/bin/ash", "-o", "pipefail", "-c"]
 ARG PROJECT_ORG
 ARG PROJECT_NAME
 ENV PROJECT_NAME=${PROJECT_NAME}
+ENV XDG_DATA_HOME=/tmp/data
 ENV XDG_STATE_HOME=/tmp/state
 ENV XDG_CONFIG_HOME=/tmp/config
 

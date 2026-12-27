@@ -33,14 +33,35 @@ pub fn drop_privileges_if_root() -> std::io::Result<()> {
 /// configured directory keeps its existing ownership and permissions.
 #[cfg(unix)]
 pub fn prepare_log_dir(path: &std::path::Path, is_default: bool) -> std::io::Result<()> {
-    use nix::unistd::{Gid, Uid, chown};
+    use nix::unistd::chown;
 
     std::fs::create_dir_all(path)?;
     if is_default && nix::unistd::Uid::effective().is_root() {
-        let _ = ensure_service_account()?;
-        chown(path, Some(Uid::from_raw(8877)), Some(Gid::from_raw(8877)))
-            .map_err(std::io::Error::from)?;
+        let (uid, gid) = ensure_service_account()?;
+        chown(path, Some(uid), Some(gid)).map_err(std::io::Error::from)?;
     }
+    Ok(())
+}
+
+#[cfg(unix)]
+pub fn prepare_service_tls_dir(
+    directory: &std::path::Path,
+    certificate: &std::path::Path,
+    private_key: &std::path::Path,
+) -> std::io::Result<()> {
+    use nix::unistd::{Uid, chown};
+    use std::os::unix::fs::PermissionsExt;
+
+    std::fs::create_dir_all(directory)?;
+    if Uid::effective().is_root() {
+        let (uid, gid) = ensure_service_account()?;
+        chown(directory, Some(uid), Some(gid)).map_err(std::io::Error::from)?;
+        for path in [certificate, private_key] {
+            chown(path, Some(uid), Some(gid)).map_err(std::io::Error::from)?;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))?;
     Ok(())
 }
 
@@ -52,6 +73,15 @@ pub fn drop_privileges_if_root() -> std::io::Result<()> {
 #[cfg(not(unix))]
 pub fn prepare_log_dir(path: &std::path::Path, _is_default: bool) -> std::io::Result<()> {
     std::fs::create_dir_all(path)
+}
+
+#[cfg(not(unix))]
+pub fn prepare_service_tls_dir(
+    directory: &std::path::Path,
+    _certificate: &std::path::Path,
+    _private_key: &std::path::Path,
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(directory)
 }
 
 /// Honestly-scoped, human-readable summary of what cashttpd actually does

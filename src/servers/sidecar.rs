@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -20,6 +20,7 @@ use tokio::time::timeout;
 use super::info::DiagnosticsSnapshot;
 
 const SERVICES: [&str; 3] = ["prometheus", "grafana", "loki"];
+type SharedServiceTokens = Arc<RwLock<BTreeMap<String, String>>>;
 #[cfg(test)]
 const METRIC_NAMES: [&str; 23] = [
     "cashttpd_requests_total",
@@ -49,12 +50,27 @@ const METRIC_NAMES: [&str; 23] = [
 
 pub(crate) struct BoundSidecar {
     listener: TcpListener,
-    tokens: BTreeMap<String, String>,
+    tokens: SharedServiceTokens,
 }
 
 impl BoundSidecar {
-    pub(crate) fn into_parts(self) -> (TcpListener, BTreeMap<String, String>) {
-        (self.listener, self.tokens)
+    #[cfg(test)]
+    pub(crate) fn for_test(listener: TcpListener) -> Self {
+        Self {
+            listener,
+            tokens: Arc::new(RwLock::new(BTreeMap::new())),
+        }
+    }
+
+    pub(crate) fn clone_parts(&self) -> io::Result<(TcpListener, SharedServiceTokens)> {
+        Ok((self.listener.try_clone()?, Arc::clone(&self.tokens)))
+    }
+
+    pub(crate) fn replace_tokens(&self, tokens: BTreeMap<String, String>) {
+        *self
+            .tokens
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = tokens;
     }
 }
 
@@ -77,17 +93,26 @@ pub(crate) fn bind(opts: &crate::configs::Resolved) -> io::Result<Option<BoundSi
     let listener = TcpListener::bind(SocketAddr::new(address, port))?;
     listener.set_nonblocking(true)?;
     let tokens = load_tokens(&opts.base_dir, &opts.sidecar_tokens)?;
-    Ok(Some(BoundSidecar { listener, tokens }))
+    Ok(Some(BoundSidecar {
+        listener,
+        tokens: Arc::new(RwLock::new(tokens)),
+    }))
+}
+
+pub(crate) fn reload_tokens(
+    base_dir: &Path,
+    configured: &BTreeMap<String, String>,
+) -> io::Result<BTreeMap<String, String>> {
+    load_tokens(base_dir, configured)
 }
 
 pub(crate) async fn serve(
     listener: tokio::net::TcpListener,
-    tokens: BTreeMap<String, String>,
+    tokens: SharedServiceTokens,
     snapshot: Arc<dyn Fn() -> DiagnosticsSnapshot + Send + Sync>,
     mut stop: tokio::sync::watch::Receiver<bool>,
     drain_timeout: Duration,
 ) -> io::Result<()> {
-    let tokens = Arc::new(tokens);
     let mut connections = JoinSet::new();
 
     loop {
@@ -131,9 +156,12 @@ pub(crate) async fn serve(
 
 fn handle_request(
     request: Request<Incoming>,
-    tokens: &BTreeMap<String, String>,
+    tokens: &SharedServiceTokens,
     snapshot: &(dyn Fn() -> DiagnosticsSnapshot + Send + Sync),
 ) -> Result<Response<Full<Bytes>>, hyper::Error> {
+    let tokens = tokens
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let authorization = request
         .headers()
         .get(AUTHORIZATION)
@@ -142,7 +170,7 @@ fn handle_request(
         request.method(),
         request.uri().path(),
         authorization,
-        tokens,
+        &tokens,
         snapshot,
     ))
 }
@@ -842,6 +870,29 @@ mod tests {
         assert_eq!(
             response.headers().get(CONTENT_TYPE).unwrap(),
             "application/json; charset=utf-8"
+        );
+    }
+
+    #[test]
+    fn sidecar_service_tokens_can_be_replaced_without_rebinding_listener() {
+        let bound = BoundSidecar {
+            listener: TcpListener::bind("127.0.0.1:0").unwrap(),
+            tokens: Arc::new(RwLock::new(tokens())),
+        };
+        let updated = BTreeMap::from([
+            ("prometheus".to_string(), "new-prom-token".to_string()),
+            ("grafana".to_string(), "new-graf-token".to_string()),
+            ("loki".to_string(), "new-loki-token".to_string()),
+        ]);
+
+        bound.replace_tokens(updated.clone());
+
+        assert_eq!(
+            *bound
+                .tokens
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            updated
         );
     }
 

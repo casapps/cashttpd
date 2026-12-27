@@ -396,6 +396,9 @@ pub fn run(
         proxy_target,
         logger,
     })));
+    let mut sidecar_runtime = SidecarRuntime {
+        bound: sidecar_bound.take(),
+    };
 
     // Everything above is startup work that must happen synchronously and
     // in order (bind while privileged, then drop privileges, then install
@@ -416,8 +419,8 @@ pub fn run(
         let mut connections = JoinSet::new();
         let mut last_tui_status = Instant::now();
         let mut sidecar_stop = None;
-        let mut sidecar_task = if let Some(bound) = sidecar_bound.take() {
-            let (sidecar_listener, tokens) = bound.into_parts();
+        let mut sidecar_task = if let Some(bound) = sidecar_runtime.bound.as_ref() {
+            let (sidecar_listener, tokens) = bound.clone_parts()?;
             let sidecar_listener = tokio::net::TcpListener::from_std(sidecar_listener)?;
             let (stop, stop_receiver) = tokio::sync::watch::channel(false);
             let sidecar_runtime = Arc::clone(&runtime);
@@ -482,7 +485,7 @@ pub fn run(
                 last_reload_check = Instant::now();
                 let config_changed = reload_watch.changed();
                 if signal_reload || config_changed {
-                    let rebound = apply_reload(
+                    let (rebound, sidecar_rebound) = apply_reload_inner(
                         &cli,
                         &runtime,
                         &mut listener,
@@ -492,6 +495,7 @@ pub fn run(
                         &shutdown,
                         &stats,
                         signal_reload,
+                        Some(&mut sidecar_runtime),
                     );
                     if rebound {
                         accept = tokio::net::TcpListener::from_std(listener.try_clone()?)?;
@@ -499,6 +503,53 @@ pub fn run(
                             handle.shutdown();
                         }
                         h3 = spawn_http3(&accept, &runtime, &base_dir, &stats);
+                    }
+                    if sidecar_rebound {
+                        if let Some(stop) = sidecar_stop.take() {
+                            let _ = stop.send(true);
+                        }
+                        if let Some(task) = sidecar_task.take() {
+                            if let Err(error) = task.await {
+                                runtime
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .logger
+                                    .error(&format!(
+                                        "health/metrics sidecar restart failed: {error}"
+                                    ));
+                            }
+                        }
+                        if let Some(bound) = sidecar_runtime.bound.as_ref() {
+                            let (sidecar_listener, tokens) = bound.clone_parts()?;
+                            let sidecar_listener =
+                                tokio::net::TcpListener::from_std(sidecar_listener)?;
+                            let (stop, stop_receiver) = tokio::sync::watch::channel(false);
+                            let sidecar_runtime_snapshot = Arc::clone(&runtime);
+                            let sidecar_stats = Arc::clone(&stats);
+                            let snapshot: Arc<dyn Fn() -> info::DiagnosticsSnapshot + Send + Sync> =
+                                Arc::new(move || {
+                                    let state = Arc::clone(
+                                        &sidecar_runtime_snapshot
+                                            .lock()
+                                            .unwrap_or_else(std::sync::PoisonError::into_inner),
+                                    );
+                                    sidecar_stats
+                                        .snapshot(&state.opts, state.proxy_target.as_deref())
+                                });
+                            let drain_timeout = runtime
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .opts
+                                .shutdown_timeout_secs;
+                            sidecar_stop = Some(stop);
+                            sidecar_task = Some(tokio::spawn(sidecar::serve(
+                                sidecar_listener,
+                                tokens,
+                                snapshot,
+                                stop_receiver,
+                                Duration::from_secs(drain_timeout),
+                            )));
+                        }
                     }
                 }
             }
@@ -756,6 +807,10 @@ struct RuntimeState {
     logger: Arc<Logger>,
 }
 
+struct SidecarRuntime {
+    bound: Option<sidecar::BoundSidecar>,
+}
+
 /// Tracks the last-seen mtime of the global and per-project config files so
 /// a reload check only re-reads/re-applies them when at least one actually
 /// changed since the previous check. Comparing mtimes (rather than acting
@@ -862,6 +917,7 @@ fn config_needs_logger_reopen(old: &ServeOptions, new: &ServeOptions) -> bool {
 // one atomic pass; splitting them into a struct would just relocate the
 // same fields without reducing what this function actually touches.
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 fn apply_reload(
     cli: &crate::configs::CliOverrides,
     runtime: &Mutex<Arc<RuntimeState>>,
@@ -873,6 +929,34 @@ fn apply_reload(
     stats: &info::Stats,
     reload_certificates: bool,
 ) -> bool {
+    apply_reload_inner(
+        cli,
+        runtime,
+        listener,
+        base_dir,
+        quiet,
+        proxy_child,
+        shutdown,
+        stats,
+        reload_certificates,
+        None,
+    )
+    .0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_reload_inner(
+    cli: &crate::configs::CliOverrides,
+    runtime: &Mutex<Arc<RuntimeState>>,
+    listener: &mut TcpListener,
+    base_dir: &Path,
+    quiet: bool,
+    proxy_child: &mut Option<std::process::Child>,
+    shutdown: &signal::ShutdownState,
+    stats: &info::Stats,
+    reload_certificates: bool,
+    sidecar_runtime: Option<&mut SidecarRuntime>,
+) -> (bool, bool) {
     // See the poisoned-mutex-recovery comment in the accept loop above.
     let current = Arc::clone(
         &runtime
@@ -894,11 +978,27 @@ fn apply_reload(
                 0,
                 None,
             );
-            return false;
+            return (false, false);
         }
     };
 
     let mut warnings = Vec::new();
+
+    if let Err(err) = crate::configs::validate_resolved(&new_opts) {
+        let message =
+            format!("config reload validation failed: {err}; keeping previous configuration");
+        current.logger.error(&message);
+        stats.record_issue(
+            info::IssueKind::ConfigReloadIssue,
+            "/",
+            &message,
+            "RELOAD",
+            "-",
+            0,
+            None,
+        );
+        return (false, false);
+    }
 
     // `base_dir` cannot change live — the served directory tree, cert
     // storage path, and log-file name are all derived from it once at
@@ -982,7 +1082,20 @@ fn apply_reload(
                     0,
                     None,
                 );
-                return false;
+                return (false, false);
+            }
+        }
+    }
+
+    let mut sidecar_rebound = false;
+    if let Some(sidecar_runtime) = sidecar_runtime {
+        match reload_sidecar(&current.opts, &mut new_opts, sidecar_runtime) {
+            Ok(rebound) => sidecar_rebound = rebound,
+            Err(err) => {
+                warnings.push(format!(
+                    "sidecar reload failed: {err}; keeping the previous sidecar configuration"
+                ));
+                restore_sidecar_settings(&mut new_opts, &current.opts);
             }
         }
     }
@@ -1082,7 +1195,61 @@ fn apply_reload(
             None,
         );
     }
-    listener_rebound
+    (listener_rebound, sidecar_rebound)
+}
+
+fn reload_sidecar(
+    current: &ServeOptions,
+    new: &mut ServeOptions,
+    runtime: &mut SidecarRuntime,
+) -> std::io::Result<bool> {
+    if !new.sidecar_enabled {
+        let was_enabled = sidecar_listener_needs_rebind(current, new, runtime.bound.is_some());
+        runtime.bound = None;
+        return Ok(was_enabled);
+    }
+
+    let listener_changed = sidecar_listener_needs_rebind(current, new, runtime.bound.is_some());
+    if listener_changed {
+        runtime.bound = sidecar::bind(new)?;
+        if runtime.bound.is_none() {
+            return Err(std::io::Error::other(
+                "sidecar listener was not created while enabled",
+            ));
+        }
+        return Ok(true);
+    }
+
+    let tokens = sidecar::reload_tokens(&new.base_dir, &new.sidecar_tokens)?;
+    if let Some(bound) = runtime.bound.as_ref() {
+        bound.replace_tokens(tokens);
+        Ok(false)
+    } else {
+        Err(std::io::Error::other(
+            "sidecar listener is missing while enabled",
+        ))
+    }
+}
+
+fn sidecar_listener_needs_rebind(
+    current: &ServeOptions,
+    new: &ServeOptions,
+    has_bound_listener: bool,
+) -> bool {
+    if !new.sidecar_enabled {
+        return current.sidecar_enabled || has_bound_listener;
+    }
+    !current.sidecar_enabled
+        || current.sidecar_address != new.sidecar_address
+        || current.sidecar_port != new.sidecar_port
+        || !has_bound_listener
+}
+
+fn restore_sidecar_settings(new: &mut ServeOptions, current: &ServeOptions) {
+    new.sidecar_enabled = current.sidecar_enabled;
+    new.sidecar_address.clone_from(&current.sidecar_address);
+    new.sidecar_port = current.sidecar_port;
+    new.sidecar_tokens.clone_from(&current.sidecar_tokens);
 }
 
 /// One request, normalized to the same shape regardless of whether it
@@ -4307,6 +4474,52 @@ pub(crate) mod tests {
         let mut new_fqdn_tls = base_tls.clone();
         new_fqdn_tls.fqdn = Some("new.test".to_string());
         assert!(config_needs_listener_rebind(&base_tls, &new_fqdn_tls));
+    }
+
+    #[test]
+    fn sidecar_listener_reload_rebinds_only_for_listener_changes() {
+        let mut disabled = test_opts(PathBuf::from("."));
+        let mut enabled = disabled.clone();
+        enabled.sidecar_enabled = true;
+        enabled.sidecar_port = Some(8123);
+        assert!(sidecar_listener_needs_rebind(&disabled, &enabled, false));
+
+        assert!(!sidecar_listener_needs_rebind(&enabled, &enabled, true));
+
+        let mut address_changed = enabled.clone();
+        address_changed.sidecar_address = "::1".to_string();
+        assert!(sidecar_listener_needs_rebind(
+            &enabled,
+            &address_changed,
+            true
+        ));
+
+        let mut port_changed = enabled.clone();
+        port_changed.sidecar_port = Some(8124);
+        assert!(sidecar_listener_needs_rebind(&enabled, &port_changed, true));
+
+        disabled.sidecar_enabled = false;
+        assert!(sidecar_listener_needs_rebind(&enabled, &disabled, true));
+        assert!(!sidecar_listener_needs_rebind(&disabled, &disabled, false));
+    }
+
+    #[test]
+    fn failed_sidecar_listener_reload_keeps_the_existing_listener_and_settings() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut current = test_opts(PathBuf::from("."));
+        current.sidecar_enabled = true;
+        current.sidecar_port = Some(listener.local_addr().unwrap().port());
+        let mut new = current.clone();
+        new.sidecar_address = "not-an-ip-address".to_string();
+        let mut runtime = SidecarRuntime {
+            bound: Some(sidecar::BoundSidecar::for_test(listener)),
+        };
+
+        assert!(reload_sidecar(&current, &mut new, &mut runtime).is_err());
+        assert!(runtime.bound.is_some());
+        restore_sidecar_settings(&mut new, &current);
+        assert_eq!(new.sidecar_address, current.sidecar_address);
+        assert_eq!(new.sidecar_port, current.sidecar_port);
     }
 
     #[test]

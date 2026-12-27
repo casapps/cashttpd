@@ -1,9 +1,13 @@
 networks:
   cashttpd-test:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.29.254.0/24
 
 services:
   cashttpd-test:
+    image: cashttpd-interop:local
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -18,6 +22,42 @@ services:
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:59123/"]
     command: ["serve", "--listen", "0.0.0.0", "--port", "59123", "--dir", "/srv/www", "--config", "/tmp/cashttpd-test.yaml"]
+
+  cashttpd-tls-test:
+    image: cashttpd-interop:local
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      args:
+        PROJECT_ORG: casapps
+        PROJECT_NAME: cashttpd
+    networks:
+      cashttpd-test:
+        ipv4_address: 172.29.254.3
+    volumes:
+      - ../tests/fixtures:/srv/www:ro
+      - ../tests/fixtures/tls-test.yaml:/tmp/cashttpd-tls-test.yaml:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - test "$$(stat -c %u /tmp/data/casapps/cashttpd/certs/srv_www/privkey.pem)" = 8877 && test "$$(stat -c %a /tmp/data/casapps/cashttpd/certs/srv_www/privkey.pem)" = 600
+      interval: 1s
+      timeout: 2s
+      retries: 30
+      start_period: 5s
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        cashttpd serve --listen 172.29.254.3 --port 59125 --dir /srv/www --config /tmp/cashttpd-tls-test.yaml &
+        server_pid=$$!
+        (
+          sleep 8
+          test "$$(stat -c %u /tmp/data/casapps/cashttpd/certs/srv_www/privkey.pem)" = 8877
+          test "$$(stat -c %a /tmp/data/casapps/cashttpd/certs/srv_www/privkey.pem)" = 600
+          kill -HUP "$$server_pid"
+        ) &
+        wait "$$server_pid"
 
   curl-test:
     image: curlimages/curl:latest
@@ -47,3 +87,62 @@ services:
         -H 'Authorization: Bearer test-loki-token'
         http://cashttpd-test:59124/server/metrics/loki
         | grep -F '"enabled":false'
+
+  tls-test:
+    image: alpine:latest
+    depends_on:
+      cashttpd-tls-test:
+        condition: service_healthy
+    networks:
+      - cashttpd-test
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        apk add --no-cache openssl
+        request='GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n'
+        attempt=0
+        until response="$$(printf "$$request" | openssl s_client -connect 172.29.254.3:59125 -servername localhost -quiet 2>/dev/null)" && printf '%s' "$$response" | grep -F 'cashttpd smoke-test fixture'; do
+          attempt=$$((attempt + 1))
+          test "$$attempt" -lt 30
+          sleep 1
+        done
+        sleep 10
+        response="$$(printf "$$request" | openssl s_client -connect 172.29.254.3:59125 -servername localhost -quiet 2>/dev/null)"
+        printf '%s' "$$response" | grep -F 'cashttpd smoke-test fixture'
+
+  completion-test:
+    image: cashttpd-interop:local
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        apk add --no-cache bash zsh fish
+        bash_output="$$(bash -ec '
+          eval "$$(cashttpd --shell completions bash)"
+          COMP_LINE="cashttpd --debug ser"
+          COMP_POINT=$${#COMP_LINE}
+          _cashttpd_complete
+          printf "%s\\n" "$${COMPREPLY[@]}"
+          COMP_LINE="cashttpd serve --"
+          COMP_POINT=$${#COMP_LINE}
+          _cashttpd_complete
+          printf "%s\\n" "$${COMPREPLY[@]}"
+        ')"
+        printf '%s\\n' "$$bash_output" | grep -Fx serve
+        printf '%s\\n' "$$bash_output" | grep -Fx -- --listen
+        zsh_output="$$(zsh -fc '
+          autoload -Uz compinit
+          compinit -D
+          compadd() { print -rl -- "$$@" }
+          eval "$$(cashttpd --shell completions zsh)"
+          LBUFFER="cashttpd --debug ser"
+          _cashttpd_complete
+          LBUFFER="cashttpd serve --"
+          _cashttpd_complete
+        ')"
+        printf '%s\\n' "$$zsh_output" | grep -Fx serve
+        printf '%s\\n' "$$zsh_output" | grep -Fx -- --listen
+        fish -c '
+          cashttpd --shell completions fish | source -
+          complete -C "cashttpd --debug ser" | grep -F serve
+          complete -C "cashttpd serve --" | grep -F -- --listen
+        '

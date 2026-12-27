@@ -4,7 +4,7 @@
 set -e
 app_name="${PROJECT_NAME:-cashttpd}"
 
-mkdir -p "${XDG_CACHE_HOME:-/tmp/cache}" "${XDG_STATE_HOME:-/tmp/state}"
+mkdir -p "${XDG_CACHE_HOME:-/tmp/cache}" "${XDG_DATA_HOME:-/tmp/data}" "${XDG_STATE_HOME:-/tmp/state}"
 
 # `docker run image --some-flag` or `docker run image serve ...` replaces
 # CMD entirely, so "$@" would start with a bare flag, a subcommand word, or

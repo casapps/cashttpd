@@ -45,6 +45,11 @@ pipeline {
                         sh 'cargo test --workspace --all-features'
                     }
                 }
+                stage('Interop') {
+                    steps {
+                        sh 'bash tests/run-interop.sh'
+                    }
+                }
                 stage('Coverage') {
                     agent {
                         docker { image "${RUST_IMAGE}"; reuseNode true }
