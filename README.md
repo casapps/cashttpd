@@ -141,18 +141,28 @@ All toolchain commands run inside Docker — never on the host.
 
 ```bash
 make test
+make lint
 make build
 ```
 
-`make test` checks formatting and runs the workspace suite with a 60% line
-coverage floor. The debug binary and Cargo output stay in the project-scoped
-temporary directory. `make build` is the supported local build command.
+`make test` checks formatting, runs the workspace suite with a 60% line
+coverage floor, and executes the Docker Compose interoperability smoke tests.
+`make lint` runs workspace Clippy. The debug binary and Cargo output stay in
+the project-scoped temporary directory. `make build` is the supported local
+build command.
 
 ## Testing
 
 ```bash
 make test
+./tests/run-interop.sh
 ```
+
+`make test` runs the Rust workspace suite with a 60% line-coverage floor and
+then calls `tests/run-interop.sh`. The script builds the runtime image and
+runs HTTP and sidecar smoke tests, checks TLS reload after privilege drop,
+and exercises Bash, Zsh, Fish, and PowerShell completion adapters. Run the
+script directly when only these interoperability checks are needed.
 
 Build the local runtime image with `make docker`, then run a server smoke test:
 

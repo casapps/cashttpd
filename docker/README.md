@@ -133,3 +133,7 @@ To copy the same image tags to another registry, set `DOCKER_USERNAME`,
 
 Prefer the `tests/` scripts over running `docker/docker-compose.test.yml`
 directly.
+
+Run the HTTP, sidecar, and TLS interoperability checks, plus Bash, Zsh, Fish,
+and PowerShell completion tests, with `./tests/run-interop.sh` from the
+project root.
