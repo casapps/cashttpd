@@ -91,8 +91,10 @@ TLS uses RFC 8446. It does not define a proprietary wire protocol.
   (`enabled`, `address`, required `port`, and service tokens). Configuration
   is local YAML.
 - **Request records:** Timestamp, method, path, handler, status, and applicable
-  request metadata used for access logs and the TUI diagnostics view. These
-  remain local to the running server and are passed to the parent TUI over the
+  request metadata are kept in bounded in-memory aggregates. Access logs and
+  TUI diagnostics redact request-derived values before serialization; they
+  never include client addresses, raw query or personal path values, Referer,
+  or User-Agent. The redacted snapshot is passed to the parent TUI over the
   managed child's standard-output pipe.
 - **TLS material:** Certificates and private keys used by the listener. Private
   keys are local files and are not logged or transmitted except as required by

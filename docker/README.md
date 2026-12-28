@@ -123,13 +123,17 @@ OCI metadata is attached as manifest annotations only — the images carry no
 GitHub uses `GITHUB_TOKEN`. Gitea and Forgejo require the package-scoped
 `PKG_REGISTRY_TOKEN` secret and `PKG_REGISTRY_USER` variable. GitLab uses
 `CI_REGISTRY_USER` and `CI_REGISTRY_PASSWORD`. Jenkins uses the secret-text
-credential selected by `PACKAGE_CREDENTIALS_ID` (set to `github-token` here)
-and logs in as `PROJECT_ORG`. Release publication uses the separate
-`RELEASE_CREDENTIALS_ID` credential (`github-release-token` here).
+credential selected by `JENKINS_PACKAGE_CREDENTIAL_ID` (set to
+`github-package-token` here) and logs in as `PROJECT_ORG`. Release publication
+uses the separate `JENKINS_RELEASE_CREDENTIAL_ID` credential
+(`github-release-token` here).
 
 To copy the same image tags to another registry, set `DOCKER_USERNAME`,
 `DOCKER_TOKEN`, and optionally `DOCKER_REGISTRY` (default `docker.io`) and
-`DOCKER_ORG` (default `DOCKER_USERNAME`).
+`DOCKER_ORG` (default `DOCKER_USERNAME`). On Jenkins, configure the secret-text
+credential ID selected by `JENKINS_EXTERNAL_REGISTRY_CREDENTIAL_ID` (set to
+`dockerhub-token` here); its secret is bound to `DOCKER_TOKEN` only while the
+publish stage runs.
 
 ## Tests
 
