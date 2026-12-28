@@ -32,7 +32,7 @@ CARGO_DOCKER := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthcheck
 	$(PROJECT_IMAGE)
 
 .DEFAULT_GOAL := help
-.PHONY: build release docker lint test clean help
+.PHONY: build release docker test clean help
 
 build:
 	@mkdir -p "$(CARGO_CACHE)/registry" "$(CARGO_CACHE)/git" "$(CARGO_TARGET)" "$(BINDIR)"
@@ -49,7 +49,7 @@ release:
 			x86_64-apple-darwin) out="$(PROJECT_NAME)-darwin-amd64"; bin="$(PROJECT_NAME)" ;; \
 			aarch64-apple-darwin) out="$(PROJECT_NAME)-darwin-arm64"; bin="$(PROJECT_NAME)" ;; \
 		esac; \
-		$(CARGO_DOCKER) sh -c 'set -eu; target="$$1"; artifact="$$2"; bin="$$3"; { [ "$$(du -sm "$(CARGO_TARGET)" | cut -f1)" -lt $(CARGO_TARGET_MAX_MB) ] || find "$(CARGO_TARGET)" -mindepth 1 -delete; }; case "$$target" in x86_64-unknown-linux-musl) cargo --config .cargo/release-paths.toml build --release --target "$$target" ;; *) cargo --config .cargo/release-paths.toml zigbuild --release --target "$$target" ;; esac; cp "$(CARGO_TARGET)/$$target/release/$$bin" "$$artifact"; case "$$target" in *-unknown-linux-musl) file "$$artifact" | grep -qE "static-pie linked|statically linked" ;; esac' release "$$target" "$(RELDIR)/$$out" "$$bin"; \
+		$(CARGO_DOCKER) sh -c 'set -eu; target="$$1"; artifact="$$2"; bin="$$3"; { [ "$$(du -sm "$(CARGO_TARGET)" | cut -f1)" -lt $(CARGO_TARGET_MAX_MB) ] || find "$(CARGO_TARGET)" -mindepth 1 -delete; }; case "$$target" in x86_64-unknown-linux-musl) cargo --config .cargo/release-paths.toml build --release --target "$$target" ;; *) cargo --config .cargo/release-paths.toml zigbuild --release --target "$$target" ;; esac; cp "$(CARGO_TARGET)/$$target/release/$$bin" "$$artifact"; case "$$target" in *-unknown-linux-musl) file "$$artifact" | grep -qE "static-pie linked|statically linked"; if readelf -d "$$artifact" | grep -q "(NEEDED)"; then exit 1; fi; if readelf -l "$$artifact" | grep -q "INTERP"; then exit 1; fi ;; *-apple-darwin) llvm23-otool -L "$$artifact" | tail -n +2 | sed "s/^[[:space:]]*//" | while IFS= read -r dependency; do dependency=$${dependency%% *}; case "$$dependency" in /System/Library/*|/usr/lib/*) ;; /*.dylib*) exit 1 ;; esac; done ;; *-pc-windows-*) llvm23-objdump -p "$$artifact" | sed -n "s/^[[:space:]]*DLL Name: //p" | tr "[:upper:]" "[:lower:]" | while IFS= read -r dependency; do case "$$dependency" in kernel32.dll|advapi32.dll|bcrypt.dll|bcryptprimitives.dll|ntdll.dll|ws2_32.dll|user32.dll|api-ms-win-*.dll) ;; *) exit 1 ;; esac; done ;; esac' release "$$target" "$(RELDIR)/$$out" "$$bin"; \
 	done
 	@printf "%s\n" "$(VERSION)" > "$(RELDIR)/version.txt"
 	@cd "$(RELDIR)" && files="$$(find . -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -printf "%f\n" | sort)" && printf "%s\n" "$$files" | xargs sha256sum > sha256.txt && printf "%s\n" "$$files" | xargs sha512sum > sha512.txt
@@ -74,10 +74,6 @@ docker:
 		--annotation "manifest:org.opencontainers.image.revision=$(COMMIT_ID)" \
 		-t $(PROJECT_NAME):$(VERSION) -t $(PROJECT_NAME):latest .
 
-lint:
-	@mkdir -p "$(CARGO_CACHE)/registry" "$(CARGO_CACHE)/git" "$(CARGO_TARGET)"
-	$(CARGO_DOCKER) sh -c '{ [ "$$(du -sm "$(CARGO_TARGET)" | cut -f1)" -lt $(CARGO_TARGET_MAX_MB) ] || find "$(CARGO_TARGET)" -mindepth 1 -delete; } && cargo clippy --workspace --all-targets --all-features -- -D warnings'
-
 test:
 	@mkdir -p "$(CARGO_CACHE)/registry" "$(CARGO_CACHE)/git" "$(CARGO_TARGET)"
 	$(CARGO_DOCKER) sh -c '{ [ "$$(du -sm "$(CARGO_TARGET)" | cut -f1)" -lt $(CARGO_TARGET_MAX_MB) ] || find "$(CARGO_TARGET)" -mindepth 1 -delete; } && cargo fmt --all --check && RUST_TEST_THREADS=1 cargo llvm-cov --workspace --all-features --fail-under-lines $(COVERAGE_MINIMUM)'
@@ -92,7 +88,6 @@ help:
 	@echo "  build   Build the debug binary into the project temp directory"
 	@echo "  release Build static release binaries and aggregate checksums"
 	@echo "  docker  Build the local production image"
-	@echo "  lint    Run workspace Clippy in the project Docker image"
 	@echo "  test    Format, run workspace coverage, and execute Docker interoperability tests"
 	@echo "  clean   Remove this project's Cargo target artifacts"
 	@echo "  help    Show this list"

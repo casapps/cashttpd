@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/casapps/cashttpd/actions/workflows/ci.yml/badge.svg)](https://github.com/casapps/cashttpd/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/casapps/cashttpd)](https://github.com/casapps/cashttpd/releases)
-[![License](https://img.shields.io/github/license/casapps/cashttpd)](LICENSE.md)
+[![License](https://img.shields.io/badge/license-MIT%20source%20%7C%20GPL--3.0%20binaries-blue.svg)](LICENSE.md)
 
 ## About
 
@@ -29,8 +29,13 @@ developer convenience tool, not a production server.
 - Optional TLS with automatic certificate resolution
   (Let's Encrypt live certs → request a new one → self-signed fallback)
 - Dev-framework reverse-proxying
+- Server-Side Includes for `.shtml` files (`#include`, `#echo`, `#set`, and
+  conditional directives); shell execution directives are not supported
+- Brotli and gzip compression for eligible text responses
 - live server diagnostics in the interactive TUI (`d`)
 - TUI (foreground) and CLI (`serve` or `--daemon`) presentation, no GUI
+- Localized TUI, CLI, help, and human-readable values in English, Spanish,
+  French, German, Italian, and Arabic
 
 ## Installation
 
@@ -65,12 +70,20 @@ To print a completion script directly, use
 - `--daemon` → CLI-style output, always; the server stays in the foreground
 - Non-interactive/piped/`TERM=dumb`/`CI` contexts → automatic CLI-style
   fallback
+- Press `s` in the TUI to open Settings; cycle Dark, Light, or Auto with the
+  arrow keys and press Enter to save the preference in the active YAML config
+- Auto follows the operating-system theme when available and falls back to
+  dark; true-color styling is used when `COLORTERM` is `truecolor` or `24bit`,
+  with the 16-color palette used in other terminals
 
 ## Configuration
 
 Settings resolve in this order, highest wins: CLI flag > environment
 variable > per-project config (`--config {file}`) > global config >
 built-in default. `CASHTTPD_THEME` accepts `dark`, `light`, or `auto`;
+`auto` follows the host preference through the freedesktop settings portal
+on Linux/BSD, the user theme registry setting on Windows, or the system
+appearance preference on macOS; it falls back to dark when unavailable.
 `CASHTTPD_OUTPUT_COLOR` and `CASHTTPD_OUTPUT_EMOJI` accept the shared
 truthy/falsey values in `AI.md` PART 7. The corresponding config keys are
 `theme`, `output.color`, and `output.emoji`. `NO_COLOR` disables color and
@@ -135,21 +148,28 @@ the fallback home directory; `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and
 `XDG_STATE_HOME` select Linux/BSD config, data, and log roots; Windows uses
 `AppData` for config and `LocalAppData` for data and logs.
 
+Server-Side Includes run on `.shtml` files by default. Supported directives
+are `#include virtual=` / `#include file=`, `#echo var=`, `#set var= value=`,
+and `#if` / `#elif` / `#else` / `#endif`. Include paths remain inside the
+configured project directory, and nested includes stop at depth 16. `#exec`
+is not available. Set `ssi_extensions: []` to disable SSI; a non-empty list
+adds file extensions to the built-in `.shtml` extension.
+
 ## Development
 
 All toolchain commands run inside Docker — never on the host.
 
 ```bash
 make test
-make lint
 make build
 ```
 
 `make test` checks formatting, runs the workspace suite with a 60% line
 coverage floor, and executes the Docker Compose interoperability smoke tests.
-`make lint` runs workspace Clippy. The debug binary and Cargo output stay in
-the project-scoped temporary directory. `make build` is the supported local
-build command.
+Run workspace Clippy directly in the project Docker image with
+`cargo clippy --workspace --all-targets --all-features -- -D warnings`.
+The debug binary and Cargo output stay in the project-scoped temporary
+directory. `make build` is the supported local build command.
 
 ## Testing
 

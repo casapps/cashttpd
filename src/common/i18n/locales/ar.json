@@ -1,0 +1,482 @@
+{
+  "meta": {
+    "language": "ar",
+    "name": "Arabic",
+    "native_name": "العربية",
+    "direction": "rtl",
+    "version": "1.0.0"
+  },
+  "format": {
+    "date": "%d %B %Y",
+    "time": "%H:%M:%S %Z",
+    "datetime": "%d %B %Y في %H:%M:%S %Z",
+    "months": [
+      "يناير",
+      "فبراير",
+      "مارس",
+      "أبريل",
+      "مايو",
+      "يونيو",
+      "يوليو",
+      "أغسطس",
+      "سبتمبر",
+      "أكتوبر",
+      "نوفمبر",
+      "ديسمبر"
+    ],
+    "months_short": [
+      "يناير",
+      "فبراير",
+      "مارس",
+      "أبريل",
+      "مايو",
+      "يونيو",
+      "يوليو",
+      "أغسطس",
+      "سبتمبر",
+      "أكتوبر",
+      "نوفمبر",
+      "ديسمبر"
+    ],
+    "days": [
+      "الأحد",
+      "الاثنين",
+      "الثلاثاء",
+      "الأربعاء",
+      "الخميس",
+      "الجمعة",
+      "السبت"
+    ],
+    "days_short": [
+      "أحد",
+      "اثن",
+      "ثلا",
+      "أرب",
+      "خمي",
+      "جمع",
+      "سبت"
+    ],
+    "digits": "٠١٢٣٤٥٦٧٨٩",
+    "am_pm": [
+      "ص",
+      "م"
+    ],
+    "group_separator": "٬",
+    "decimal_separator": "٫"
+  },
+  "plurals": {
+    "format": {
+      "seconds": {
+        "zero": "لا ثوانٍ",
+        "one": "ثانية واحدة",
+        "two": "ثانيتان",
+        "few": "{count} ثوانٍ",
+        "many": "{count} ثانية",
+        "other": "{count} ثانية"
+      },
+      "minutes": {
+        "zero": "لا دقائق",
+        "one": "دقيقة واحدة",
+        "two": "دقيقتان",
+        "few": "{count} دقائق",
+        "many": "{count} دقيقة",
+        "other": "{count} دقيقة"
+      },
+      "hours": {
+        "zero": "لا ساعات",
+        "one": "ساعة واحدة",
+        "two": "ساعتان",
+        "few": "{count} ساعات",
+        "many": "{count} ساعة",
+        "other": "{count} ساعة"
+      },
+      "days": {
+        "zero": "لا أيام",
+        "one": "يوم واحد",
+        "two": "يومان",
+        "few": "{count} أيام",
+        "many": "{count} يومًا",
+        "other": "{count} يوم"
+      },
+      "bytes": {
+        "zero": "لا بايتات",
+        "one": "بايت واحد",
+        "two": "بايتان",
+        "few": "{count} بايتات",
+        "many": "{count} بايتًا",
+        "other": "{count} بايت"
+      },
+      "kilobytes": {
+        "zero": "لا كيلوبايت",
+        "one": "كيلوبايت واحد",
+        "two": "كيلوبايتان",
+        "few": "{count} كيلوبايت",
+        "many": "{count} كيلوبايت",
+        "other": "{count} كيلوبايت"
+      },
+      "megabytes": {
+        "zero": "لا ميغابايت",
+        "one": "ميغابايت واحد",
+        "two": "ميغابايتان",
+        "few": "{count} ميغابايت",
+        "many": "{count} ميغابايت",
+        "other": "{count} ميغابايت"
+      },
+      "gigabytes": {
+        "zero": "لا غيغابايت",
+        "one": "غيغابايت واحد",
+        "two": "غيغابايتان",
+        "few": "{count} غيغابايت",
+        "many": "{count} غيغابايت",
+        "other": "{count} غيغابايت"
+      },
+      "terabytes": {
+        "zero": "لا تيرابايت",
+        "one": "تيرابايت واحد",
+        "two": "تيرابايتان",
+        "few": "{count} تيرابايت",
+        "many": "{count} تيرابايت",
+        "other": "{count} تيرابايت"
+      }
+    }
+  },
+  "tui": {
+    "error": "cashttpd: واجهة الطرفية: {error}",
+    "server_exited": "توقف الخادم بالحالة {status}.",
+    "shutdown_failed": "تعذر طلب الإيقاف السلس؛ أُنهِيَت العملية الفرعية قسرًا: {error}",
+    "shutdown_timeout": "لم يتوقف الخادم بعد SIGTERM؛ أُنهي قسرًا بعد {seconds} ثانية",
+    "status": {
+      "running": "يعمل",
+      "starting": "قيد البدء",
+      "error": "خطأ",
+      "stopped": "متوقف"
+    },
+    "uptime": "مدة التشغيل: {duration}",
+    "server": "الخادم",
+    "server_exited_prompt": "توقف الخادم ({status}). اضغط q أو Esc لإغلاق هذه النافذة.",
+    "starting": "جارٍ بدء خادم المعاينة المحلي…",
+    "no_output": "لا توجد مخرجات من الخادم بعد. ستظهر الطلبات ورسائل بدء التشغيل هنا.",
+    "server_stopped": "الخادم متوقف.",
+    "recent_activity": "النشاط الأخير",
+    "footer": "? مساعدة     s الإعدادات     l التراخيص     q / Esc خروج",
+    "compact_footer": "? مساعدة · s إعدادات · l تراخيص · q خروج",
+    "settings": {
+      "title": "الإعدادات",
+      "appearance": "المظهر",
+      "theme": "السمة",
+      "controls": "← / h السابق    → / l التالي    Enter حفظ    Esc إلغاء",
+      "default_message": "استخدم ←/→ للمعاينة. Enter للحفظ؛ Esc للإلغاء.",
+      "preview": "معاينة فقط؛ اضغط Enter للحفظ.",
+      "saved": "تم حفظ تفضيل السمة.",
+      "already_saved": "تفضيل السمة هذا محفوظ بالفعل.",
+      "saving": "جارٍ حفظ تفضيل السمة…",
+      "save_error": "تعذر حفظ تفضيل السمة: {error}",
+      "save_task_error": "تعذر حفظ تفضيل السمة: توقفت مهمة الحفظ بشكل غير متوقع.",
+      "start_error": "تعذر بدء حفظ تفضيل السمة: {error}",
+      "theme_value": "[{theme}]"
+    },
+    "theme": {
+      "dark": "داكن",
+      "light": "فاتح",
+      "auto": "تلقائي"
+    },
+    "licenses": {
+      "title": "تراخيص مفتوحة المصدر · ↑/↓ أو PgUp/PgDn · Esc إغلاق"
+    },
+    "diagnostics": {
+      "waiting": "بانتظار أول لقطة تشخيصية من الخادم.",
+      "return": "اضغط Esc أو d للعودة.",
+      "title": "تشخيص الخادم المباشر · ↑/↓ أو PgUp/PgDn · Esc أو d إغلاق",
+      "heading": "تشخيص cashttpd المباشر",
+      "listener": "الاستماع: {listen}:{port} · TLS {tls}",
+      "project": "المشروع: {path}",
+      "started": "بدأ في: {time}",
+      "uptime_sandbox": "مدة التشغيل: {duration} · العزل: {posture}",
+      "proxy": "الوكيل: {kind} → {upstream} (بادئة {prefix}، {child})",
+      "proxy_pid": "معرّف العملية {pid}",
+      "proxy_stopped": "لا يعمل",
+      "proxy_none": "الوكيل: لم يتم إعداد أي وكيل",
+      "totals": "إجمالي الطلبات والاستجابات",
+      "total_requests": "إجمالي الطلبات: {count}",
+      "in_flight": "قيد التنفيذ: {count}",
+      "active_upstream": "اتصالات المنبع النشطة: {count}",
+      "requests_per_second": "الطلبات في الثانية (٦٠ ث): {rate}",
+      "bytes": "البايتات المرسلة: {sent} · البايتات المستلمة: {received}",
+      "by_method": "حسب الطريقة",
+      "by_status": "حسب الحالة",
+      "by_status_class": "حسب فئة الحالة",
+      "by_handler": "حسب نوع المعالج",
+      "empty_requests": "لم تتم معالجة أي طلبات بعد.",
+      "handler": "{handler}: {count} · الأدنى {min} مللي ثانية · المتوسط {avg} مللي ثانية · الأعلى {max} مللي ثانية · p50 {p50} مللي ثانية · p95 {p95} مللي ثانية",
+      "most_requested": "المسارات الأكثر طلبًا",
+      "most_error_prone": "المسارات الأكثر عرضة للأخطاء",
+      "no_paths": "لم يتم تسجيل أي مسارات بعد.",
+      "issues": "المشكلات",
+      "no_issues": "لم تُسجل أي مشكلات منذ بدء التشغيل.",
+      "issue": "[{kind}] {path} · {summary} · مرات الظهور {count} · آخر ظهور {time}",
+      "occurrence": "{time} · {method} {path} · الهدف {target} · الحالة {status}{referer}",
+      "referer": " · مُحال من {referer}",
+      "count_item": "{label}: {count}",
+      "path_item": "{path}: {count}"
+    },
+    "help": {
+      "title": "مساعدة لوحة المفاتيح",
+      "quit": "إيقاف الخادم وإغلاق الواجهة الطرفية",
+      "esc": "إغلاق اللوحة النشطة أو الواجهة الطرفية",
+      "diagnostics": "تبديل تشخيص الخادم المباشر",
+      "close": "إغلاق هذه المساعدة",
+      "licenses": "فتح تراخيص المصدر المفتوح",
+      "settings": "الإعدادات وتفضيل السمة",
+      "screen_reader": "لإخراج قارئ الشاشة: شغّل `cashttpd serve` في طرفية عادية."
+    },
+    "handler": {
+      "static_file": "ملف ثابت",
+      "directory_listing": "قائمة الدليل",
+      "script_cgi": "برنامج/CGI",
+      "cgi_bin": "cgi-bin/",
+      "framework_proxy": "وكيل إطار العمل",
+      "htaccess_denied": "مرفوض بواسطة ‎.htaccess"
+    },
+    "issue": {
+      "broken_static_ref": "مرجع ثابت معطوب",
+      "script_failure": "فشل البرنامج النصي/CGI",
+      "missing_interpreter": "المفسر غير موجود",
+      "framework_proxy_error": "خطأ وكيل إطار العمل",
+      "access_control_denial": "رفض التحكم في الوصول",
+      "tls": "مشكلة TLS/الشهادة",
+      "config_reload": "مشكلة في إعادة تحميل الإعدادات"
+    },
+    "sandboxing": {
+      "unix": "خفض الصلاحيات فقط (إذا بدأ بصلاحيات root، ينتقل إلى مستخدم/مجموعة خدمة cashttpd بعد الربط)؛ لا يُطبّق عزل للعمليات أو cgroup/rlimit أو seccomp على عمليات CGI/البرامج النصية أو خادم تطوير إطار العمل",
+      "other": "لا يوجد خفض للصلاحيات أو احتواء للعمليات على هذه المنصة؛ تعمل عمليات CGI/البرامج النصية وخادم تطوير إطار العمل بصلاحيات cashttpd نفسها"
+    }
+  },
+  "cli": {
+    "about": "خادم HTTP/HTTPS متوافق مع RFC للتطوير المحلي.",
+    "version": {
+      "help": "عرض الإصدار وبيانات البناء المضمنة ثم الخروج",
+      "output": "{binary} {version} (المراجعة {commit}، بُني في {date}){site}",
+      "site": " — {site}"
+    },
+    "config_test": {
+      "help": "تحليل الإعدادات والتحقق منها وعرض الأخطاء على stderr والخروج بالرمز 0 أو 78 دون تشغيل الخادم"
+    },
+    "licenses": {
+      "help": "عرض ملف LICENSE.md المضمن بالكامل مع نسب الجهات الخارجية ثم الخروج"
+    },
+    "shell": {
+      "help": "عرض إكمالات الصدفة المضمنة أو أمر تهيئة",
+      "action_required": "cashttpd: يتطلب --shell القيمة completions أو init",
+      "action_unsupported": "cashttpd: إجراء --shell غير مدعوم: {action}",
+      "unavailable": "cashttpd: إكمالات الصدفة غير متاحة لـ {shell}",
+      "unsupported": "cashttpd: صدفة الإكمال غير مدعومة: {shell}",
+      "write_error": "cashttpd: تعذرت كتابة إكمالات الصدفة: {error}"
+    },
+    "quiet": {
+      "help": "فرض مخرجات CLI بدلاً من TUI؛ مع serve يعرض شعار البدء فقط"
+    },
+    "daemon": {
+      "help": "فرض مخرجات CLI بصرف النظر عن إمكانات الطرفية؛ مقبول للتحقق من الاستدعاء"
+    },
+    "serve": {
+      "about": "بدء خادم HTTP/HTTPS في المقدمة",
+      "quiet": {
+        "help": "إخفاء سطور الوصول والأخطاء المستمرة"
+      }
+    },
+    "debug": {
+      "help": "تفعيل وضع التصحيح والتتبع"
+    },
+    "color": {
+      "help": "الألوان: تلقائي (اكتشاف TTY) أو أي قيمة صدق/كذب معروفة",
+      "invalid": "متوقع auto أو قيمة صدق/كذب معروفة"
+    },
+    "license": {
+      "header": "{binary} {version} (المراجعة {commit}، بُني في {date})"
+    },
+    "config": {
+      "valid": "cashttpd: الإعدادات صالحة",
+      "error": "cashttpd: خطأ في الإعدادات: {error}"
+    },
+    "fatal": "cashttpd: خطأ فادح: {error}",
+    "banner": "{binary} {version} (وضع CLI)",
+    "value": {
+      "when": "متى",
+      "action": "إجراء",
+      "shell": "الصدفة",
+      "address": "العنوان",
+      "port": "المنفذ",
+      "directory": "الدليل",
+      "fqdn": "اسم النطاق الكامل",
+      "log_directory": "الدليل",
+      "config_file": "الملف",
+      "line": "سطر"
+    },
+    "help_sections": {
+      "usage": "الاستخدام:",
+      "options": "الخيارات",
+      "commands": "الأوامر",
+      "help": "عرض المساعدة"
+    },
+    "parse_error": {
+      "invalid_arguments": "وسائط سطر الأوامر غير صالحة.",
+      "unknown_argument": "وسيط غير معروف: {argument}",
+      "invalid_subcommand": "أمر غير معروف: {command}",
+      "invalid_value": "قيمة غير صالحة لـ {argument}: {value}",
+      "missing_value": "يلزم إدخال قيمة لـ {argument}.",
+      "missing_required": "الوسيط المطلوب مفقود: {argument}",
+      "too_many_values": "قيم كثيرة جدًا لـ {argument}.",
+      "too_few_values": "قيمة {argument} مفقودة.",
+      "argument_conflict": "لا يمكن استخدام هذه الوسائط معًا: {arguments}",
+      "no_equals": "استخدم {argument}=VALUE لتوفير قيمة هذا الخيار.",
+      "try_help": "استخدم --help لعرض الخيارات المتاحة."
+    }
+  },
+  "server": {
+    "tls": {
+      "warning_prefix": "cashttpd: تحذير: {message}",
+      "live_cert_load_failed": "عُثر على شهادة Let's Encrypt نشطة لـ {fqdn}، لكن تعذر تحميلها؛ جارٍ استخدام البديل",
+      "acme_dir_failed": "تعذر تجهيز ملفات شهادة ACME لإعادة تحميل مستخدم الخدمة: {error}؛ ستُستخدم شهادة موقعة ذاتيًا",
+      "acme_request_failed": "فشل طلب شهادة ACME لـ {fqdn} ({error})؛ ستُستخدم شهادة موقعة ذاتيًا",
+      "fqdn_required": "tls.enabled مضبوط على true، لكن لم يتم توفير --fqdn/fqdn (مطلوب عند تفعيل TLS)",
+      "protocol_versions_invalid": "إصدارات بروتوكول TLS غير صالحة: {error}",
+      "certificate_key_invalid": "شهادة/مفتاح TLS غير صالح: {error}",
+      "no_certificates": "لم يتم العثور على شهادات في PEM الكامل للسلسلة",
+      "certificate_params_invalid": "معلمات الشهادة غير صالحة: {error}",
+      "key_generation_failed": "فشل إنشاء المفتاح: {error}",
+      "self_signed_generation_failed": "فشل إنشاء الشهادة الموقعة ذاتيًا: {error}",
+      "handshake_timeout": "انتهت مهلة تفاوض TLS",
+      "acme": {
+        "account_key_generate_failed": "فشل إنشاء مفتاح حساب ACME",
+        "account_key_load_failed": "فشل تحميل مفتاح حساب ACME",
+        "new_account_failed": "فشل ACME newAccount: HTTP {status} {detail}",
+        "new_order_failed": "فشل ACME newOrder: HTTP {status} {detail}",
+        "new_order_response_invalid": "استجابة ACME newOrder غير صالحة: {error}",
+        "authorizations_missing": "التفويضات مفقودة من استجابة ACME newOrder",
+        "finalize_url_missing": "عنوان URL للإتمام مفقود في استجابة ACME newOrder",
+        "authorization_fetch_failed": "فشل جلب تفويض ACME: HTTP {status} {detail}",
+        "authorization_response_invalid": "استجابة تفويض ACME غير صالحة: {error}",
+        "http_challenge_missing": "تفويض ACME لا يتضمن تحدي http-01",
+        "challenge_token_missing": "رمز تحدي ACME مفقود",
+        "challenge_url_missing": "عنوان URL لتحدي ACME مفقود",
+        "challenge_trigger_failed": "فشل تشغيل تحدي ACME: HTTP {status} {detail}",
+        "authorization_not_valid": "لم يصبح تفويض ACME صالحًا (الحالة: {status})",
+        "csr_params_failed": "معلمات CSR: {error}",
+        "cert_key_failed": "إنشاء مفتاح الشهادة: {error}",
+        "csr_failed": "فشل إنشاء CSR: {error}",
+        "finalize_failed": "فشل ACME finalize: HTTP {status} {detail}",
+        "certificate_url_missing": "لم يُنتج طلب ACME عنوان URL للشهادة",
+        "certificate_download_failed": "فشل تنزيل شهادة ACME: HTTP {status}",
+        "directory_missing": "'{key}' مفقود في دليل ACME",
+        "new_nonce_failed": "فشل ACME newNonce",
+        "nonce_missing": "Replay-Nonce مفقود في استجابة ACME newNonce",
+        "public_key_encoding_invalid": "ترميز غير متوقع لمفتاح ECDSA العام",
+        "jws_sign_failed": "فشل توقيع JWS",
+        "https_only": "تُدعم عناوين https:// فقط",
+        "server_name_invalid": "اسم خادم TLS غير صالح",
+        "setup_failed": "فشل إعداد TLS: {error}",
+        "http_response_malformed": "استجابة HTTP مشوهة (مفقود فاصل الترويسة)",
+        "http_status_malformed": "سطر حالة HTTP مشوه",
+        "get_failed": "فشل GET {url}: HTTP {status}",
+        "json_invalid": "JSON غير صالح من {url}: {error}"
+      }
+    },
+    "startup": {
+      "listening": "cashttpd {version} يستمع على {address} (المجلد الأساسي: {path}، {protocol})"
+    },
+    "proxy": {
+      "start_failed": "تعذر بدء خادم تطوير إطار العمل ({kind}: {command}): {error}",
+      "upstream_status": "أعاد الخادم المنبع الحالة {status}",
+      "build_request_failed": "تعذر إنشاء طلب إلى الخادم الوسيط: {error}",
+      "connect_failed": "تعذر الاتصال بالخادم الوسيط {upstream}: {error}",
+      "handshake_failed": "فشلت مصافحة HTTP/1.1 مع الخادم الوسيط: {error}",
+      "response_failed": "لم ينتج الخادم الوسيط استجابة صالحة للاستخدام: {error}"
+    },
+    "sidecar": {
+      "stopped": "توقف الملحق الجانبي للصحة/المقاييس: {error}",
+      "task_failed": "فشلت مهمة الملحق الجانبي للصحة/المقاييس: {error}",
+      "restart_failed": "تعذر إعادة تشغيل الملحق الجانبي للصحة/المقاييس: {error}",
+      "listener_not_created": "لم يتم إنشاء مستمع الملحق الجانبي رغم تفعيله",
+      "listener_missing": "مستمع الملحق الجانبي مفقود رغم تفعيله"
+    },
+    "connection_error": "خطأ اتصال من {address}: {error}",
+    "accept_error": "خطأ في قبول الاتصال: {error}",
+    "shutdown": {
+      "timeout": "انتهت مهلة الإيقاف السلس؛ جارٍ إلغاء الاتصالات النشطة",
+      "complete": "cashttpd: اكتمل الإيقاف السلس بعد {duration}، تمت معالجة {count} طلبًا"
+    },
+    "reload": {
+      "failed": "فشلت إعادة تحميل الإعدادات: {error}؛ سيُحتفظ بالإعدادات السابقة",
+      "validation_failed": "فشل التحقق من إعادة تحميل الإعدادات: {error}؛ سيُحتفظ بالإعدادات السابقة",
+      "base_dir_change": "لا يمكن تطبيق تغيير base_dir من {old} إلى {new} أثناء التشغيل (يتطلب إعادة التشغيل)؛ سيُحتفظ بـ base_dir الحالي",
+      "listener_rebind_failed": "فشلت إعادة ربط المستمع بـ {address} (tls={tls}): {error}؛ يستمر العمل على الربط السابق",
+      "tls_failed": "فشلت إعادة تحميل شهادة TLS: {error}؛ سيُحتفظ بالإعدادات السابقة",
+      "sidecar_failed": "فشلت إعادة تحميل الملحق الجانبي: {error}؛ سيُحتفظ بإعداداته السابقة",
+      "proxy_restart_failed": "تعذر إعادة تشغيل خادم تطوير إطار العمل ({kind}: {command}): {error}",
+      "log_dir_failed": "تعذر إنشاء مجلد السجلات {path}: {error}؛ سيُحتفظ بإعدادات التسجيل السابقة",
+      "applied": "تم تطبيق إعادة تحميل الإعدادات{listener}",
+      "warning": "تحذير أثناء إعادة تحميل الإعدادات: {warning}"
+    },
+    "log": {
+      "reopen_failed": "cashttpd: تحذير: تعذرت إعادة فتح السجل {path}: {error}"
+    },
+    "http3": {
+      "listener_not_started": "لم يبدأ مستمع HTTP/3: {error}",
+      "listener_not_started_on": "لم يبدأ مستمع HTTP/3 على {address}: {error}"
+    },
+    "script": {
+      "empty_command": "تم حل إدخال script_handlers إلى أمر فارغ",
+      "interpreter_missing": "{program} غير مثبت",
+      "start_failed": "تعذر بدء {program}: {error}",
+      "wait_failed": "فشل انتظار {program}: {error}",
+      "exited": "انتهى {program} بالحالة {status}",
+      "empty_output": "لم يُرجع {program} أي مخرجات"
+    },
+    "access": {
+      "denied_order": "مرفوض بواسطة Order/Allow/Deny",
+      "denied_symlinks": "مرفوض بواسطة Options -FollowSymLinks",
+      "user_not_authorized": "المستخدم {user} غير مصرح له (Require)"
+    },
+    "static": {
+      "not_found": "404 غير موجود"
+    },
+    "page": {
+      "debug_detail": "وضع التصحيح مفعّل — تفاصيل الخطأ من جانب الخادم:",
+      "debug_enabled": "وضع التصحيح مفعّل.",
+      "index_of": "فهرس {path}",
+      "proxy_starting_title": "جارٍ التشغيل…",
+      "proxy_starting_heading": "جارٍ تشغيل إطار العمل…",
+      "proxy_starting_detail": "لا يزال خادم التطوير لهذا المشروع قيد التشغيل. يتم تحديث هذه الصفحة تلقائيًا.",
+      "reason": {
+        "400": "طلب غير صالح",
+        "403": "محظور",
+        "404": "غير موجود",
+        "405": "طريقة غير مسموح بها",
+        "413": "المحتوى كبير جدًا",
+        "416": "النطاق غير قابل للتلبية",
+        "500": "خطأ داخلي في الخادم",
+        "503": "الخدمة غير متاحة",
+        "other": "خطأ"
+      }
+    },
+    "request_error": "خطأ في الطلب من {address}: {error}"
+  },
+  "common": {
+    "enabled": "مفعّل",
+    "disabled": "معطّل",
+    "not_available": "غير متاح"
+  },
+  "config": {
+    "warning": {
+      "unrecognized_value": "تحذير: قيمة إعداد غير معروفة لـ {setting}؛ سيتم استخدام مصدر الإعداد التالي."
+    },
+    "error": {
+      "listen_empty": "يجب ألا يكون عنوان الاستماع فارغًا.",
+      "tls_fqdn_required": "يتطلب tls.enabled ضبط fqdn أو استخدام --fqdn.",
+      "sidecar_port_required": "يلزم ضبط daemon.sidecar.port عند تفعيل sidecar.enabled.",
+      "sidecar_address_invalid": "يجب أن يكون daemon.sidecar.address عنوان IP.",
+      "sidecar_service_unsupported": "daemon.sidecar.token.{service} ليس خدمة مدعومة.",
+      "sidecar_token_empty": "يجب ألا يكون daemon.sidecar.token.{service} فارغًا."
+    }
+  }
+}

@@ -17,6 +17,7 @@ test:
   stage: test
   script:
     - cargo test --workspace --all-features
+    - cargo llvm-cov --workspace --all-features --fail-under-lines 60
 
 interop:
   stage: test
@@ -30,18 +31,6 @@ interop:
   script:
     - apk add --no-cache bash docker-cli-compose
     - bash tests/run-interop.sh
-
-coverage:
-  stage: test
-  script:
-    # IDEA.md does not declare a coverage threshold, so the PART 8 default
-    # of 60% applies. Using `cargo llvm-cov` rather than `cargo tarpaulin`
-    # — both are pre-installed in casjaysdev/rust:latest and AI.md PART 8
-    # permits either, but tarpaulin's ptrace-based instrumentation needs to
-    # disable ASLR via `personality()`, which fails with EPERM inside a
-    # containerized CI job (confirmed on GitHub Actions; llvm-cov avoids the
-    # risk entirely via source-based instrumentation, kept consistent here).
-    - cargo llvm-cov --workspace --all-features --fail-under-lines 60
 
 docs:
   stage: test
@@ -193,9 +182,7 @@ release-build:
           file "target/$TARGET/release/$CI_PROJECT_NAME" | grep -qE 'static-pie linked|statically linked'
           ;;
         *-apple-darwin)
-          LLVM_OBJDUMP="$(find "$(rustc --print sysroot)/lib/rustlib" -path '*/bin/llvm-objdump' -type f -print -quit)"
-          test -x "$LLVM_OBJDUMP"
-          dylibs="$("$LLVM_OBJDUMP" --macho --dylibs-used "target/$TARGET/release/$PROJECT_NAME")"
+          dylibs="$(llvm23-otool -L "target/$TARGET/release/$PROJECT_NAME")"
           printf '%s\n' "$dylibs"
           printf '%s\n' "$dylibs" | awk '
             /^[[:space:]]*\/(System\/Library|usr\/lib)\// { next }
@@ -204,19 +191,24 @@ release-build:
           '
           ;;
         *-pc-windows-*)
-          WINDOWS_OBJDUMP="$(find "$(rustc --print sysroot)/lib/rustlib" -path '*/bin/llvm-objdump' -type f -print -quit)"
-          dependencies="$("$WINDOWS_OBJDUMP" -p "target/$TARGET/release/${PROJECT_NAME}.exe")"
+          dependencies="$(llvm23-objdump -p "target/$TARGET/release/${PROJECT_NAME}.exe")"
           printf '%s\n' "$dependencies"
-          if printf '%s\n' "$dependencies" | grep -Eiq 'DLL Name:[[:space:]]*(libgcc_s|libwinpthread|libstdc\+\+|libatomic|libgomp)[^[:space:]]*\.dll'; then
-            echo "MinGW runtime DLL dependency found in ${PROJECT_NAME}.exe" >&2
-            exit 1
-          fi
+          printf '%s\n' "$dependencies" | awk '
+            /DLL Name:/ {
+              name=tolower($3)
+              if (name ~ /^(kernel32|advapi32|bcrypt|bcryptprimitives|ntdll|ws2_32|user32)\.dll$/) next
+              if (name ~ /^api-ms-win-.*\.dll$/) next
+              print "non-Windows system DLL: " $3
+              failed=1
+            }
+            END { exit failed }
+          '
           ;;
       esac
   artifacts:
     paths:
       - binaries/
-    expire_in: 30 days
+    expire_in: never
 
 release-sbom:
   stage: release
@@ -245,6 +237,7 @@ release-sbom:
   artifacts:
     paths:
       - binaries/
+    expire_in: never
 
 .publish-image:
   image: docker:latest
@@ -401,3 +394,32 @@ release-publish:
     tag_name: '$CI_COMMIT_TAG'
     name: '$CI_COMMIT_TAG'
     description: 'Release $CI_COMMIT_TAG'
+    assets:
+      links:
+        - name: '$CI_PROJECT_NAME-linux-amd64'
+          url: '$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/binaries/$CI_PROJECT_NAME-linux-amd64?job=release-sbom'
+          link_type: package
+        - name: '$CI_PROJECT_NAME-linux-arm64'
+          url: '$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/binaries/$CI_PROJECT_NAME-linux-arm64?job=release-sbom'
+          link_type: package
+        - name: '$CI_PROJECT_NAME-windows-amd64.exe'
+          url: '$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/binaries/$CI_PROJECT_NAME-windows-amd64.exe?job=release-sbom'
+          link_type: package
+        - name: '$CI_PROJECT_NAME-windows-arm64.exe'
+          url: '$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/binaries/$CI_PROJECT_NAME-windows-arm64.exe?job=release-sbom'
+          link_type: package
+        - name: '$CI_PROJECT_NAME-darwin-amd64'
+          url: '$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/binaries/$CI_PROJECT_NAME-darwin-amd64?job=release-sbom'
+          link_type: package
+        - name: '$CI_PROJECT_NAME-darwin-arm64'
+          url: '$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/binaries/$CI_PROJECT_NAME-darwin-arm64?job=release-sbom'
+          link_type: package
+        - name: '$CI_PROJECT_NAME-bom.json'
+          url: '$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/binaries/$CI_PROJECT_NAME-bom.json?job=release-sbom'
+          link_type: package
+        - name: sha256.txt
+          url: '$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/binaries/sha256.txt?job=release-sbom'
+          link_type: package
+        - name: sha512.txt
+          url: '$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/binaries/sha512.txt?job=release-sbom'
+          link_type: package

@@ -1,0 +1,446 @@
+{
+  "meta": {
+    "language": "de",
+    "name": "German",
+    "native_name": "Deutsch",
+    "direction": "ltr",
+    "version": "1.0.0"
+  },
+  "format": {
+    "date": "%d. %B %Y",
+    "time": "%H:%M:%S %Z",
+    "datetime": "%d. %B %Y um %H:%M:%S %Z",
+    "months": [
+      "Januar",
+      "Februar",
+      "März",
+      "April",
+      "Mai",
+      "Juni",
+      "Juli",
+      "August",
+      "September",
+      "Oktober",
+      "November",
+      "Dezember"
+    ],
+    "months_short": [
+      "Jan",
+      "Feb",
+      "Mär",
+      "Apr",
+      "Mai",
+      "Jun",
+      "Jul",
+      "Aug",
+      "Sep",
+      "Okt",
+      "Nov",
+      "Dez"
+    ],
+    "days": [
+      "Sonntag",
+      "Montag",
+      "Dienstag",
+      "Mittwoch",
+      "Donnerstag",
+      "Freitag",
+      "Samstag"
+    ],
+    "days_short": [
+      "So",
+      "Mo",
+      "Di",
+      "Mi",
+      "Do",
+      "Fr",
+      "Sa"
+    ],
+    "digits": "0123456789",
+    "am_pm": [
+      "vorm.",
+      "nachm."
+    ],
+    "group_separator": ".",
+    "decimal_separator": ","
+  },
+  "plurals": {
+    "format": {
+      "seconds": {
+        "one": "{count} Sekunde",
+        "other": "{count} Sekunden"
+      },
+      "minutes": {
+        "one": "{count} Minute",
+        "other": "{count} Minuten"
+      },
+      "hours": {
+        "one": "{count} Stunde",
+        "other": "{count} Stunden"
+      },
+      "days": {
+        "one": "{count} Tag",
+        "other": "{count} Tage"
+      },
+      "bytes": {
+        "one": "{count} Byte",
+        "other": "{count} Byte"
+      },
+      "kilobytes": {
+        "one": "{count} Kilobyte",
+        "other": "{count} Kilobyte"
+      },
+      "megabytes": {
+        "one": "{count} Megabyte",
+        "other": "{count} Megabyte"
+      },
+      "gigabytes": {
+        "one": "{count} Gigabyte",
+        "other": "{count} Gigabyte"
+      },
+      "terabytes": {
+        "one": "{count} Terabyte",
+        "other": "{count} Terabyte"
+      }
+    }
+  },
+  "tui": {
+    "error": "cashttpd: TUI: {error}",
+    "server_exited": "Server wurde mit {status} beendet.",
+    "shutdown_failed": "Geordnetes Beenden nicht möglich; der Kindprozess wurde zwangsweise beendet: {error}",
+    "shutdown_timeout": "Server beendete sich nach SIGTERM nicht; nach {seconds} Sekunden zwangsweise beendet",
+    "status": {
+      "running": "LÄUFT",
+      "starting": "STARTET",
+      "error": "FEHLER",
+      "stopped": "GESTOPPT"
+    },
+    "uptime": "Laufzeit: {duration}",
+    "server": "Server",
+    "server_exited_prompt": "Server beendet ({status}). Mit q oder Esc diese Ansicht schließen.",
+    "starting": "Lokaler Vorschau-Server wird gestartet…",
+    "no_output": "Noch keine Serverausgabe. Anfragen und Startmeldungen erscheinen hier.",
+    "server_stopped": "Server gestoppt.",
+    "recent_activity": "Letzte Aktivität",
+    "footer": "? Hilfe     s Einstellungen     l Lizenzen     q / Esc Beenden",
+    "compact_footer": "? Hilfe · s Einstellungen · l Lizenzen · q Ende",
+    "settings": {
+      "title": "Einstellungen",
+      "appearance": "Darstellung",
+      "theme": "Design",
+      "controls": "← / h vorherige    → / l nächste    Enter speichern    Esc abbrechen",
+      "default_message": "Mit ←/→ Vorschau ändern. Enter speichert; Esc bricht ab.",
+      "preview": "Nur Vorschau; mit Enter speichern.",
+      "saved": "Designeinstellung gespeichert.",
+      "already_saved": "Diese Designeinstellung ist bereits gespeichert.",
+      "saving": "Designeinstellung wird gespeichert…",
+      "save_error": "Designeinstellung konnte nicht gespeichert werden: {error}",
+      "save_task_error": "Designeinstellung konnte nicht gespeichert werden: Speichervorgang unerwartet beendet.",
+      "start_error": "Speichern der Designeinstellung konnte nicht gestartet werden: {error}",
+      "theme_value": "[{theme}]"
+    },
+    "theme": {
+      "dark": "Dunkel",
+      "light": "Hell",
+      "auto": "Automatisch"
+    },
+    "licenses": {
+      "title": "Open-Source-Lizenzen · ↑/↓ oder PgUp/PgDn · Esc Schließen"
+    },
+    "diagnostics": {
+      "waiting": "Warte auf den ersten Diagnose-Schnappschuss des Servers.",
+      "return": "Mit Esc oder d zurückkehren.",
+      "title": "Live-Serverdiagnose · ↑/↓ oder PgUp/PgDn · Esc oder d Schließen",
+      "heading": "cashttpd-Livediagnose",
+      "listener": "Listener: {listen}:{port} · TLS {tls}",
+      "project": "Projekt: {path}",
+      "started": "Gestartet: {time}",
+      "uptime_sandbox": "Laufzeit: {duration} · Isolation: {posture}",
+      "proxy": "Proxy: {kind} → {upstream} (Präfix {prefix}, {child})",
+      "proxy_pid": "PID {pid}",
+      "proxy_stopped": "nicht aktiv",
+      "proxy_none": "Proxy: keiner konfiguriert",
+      "totals": "Anfragen- und Antwortsummen",
+      "total_requests": "Anfragen gesamt: {count}",
+      "in_flight": "In Bearbeitung: {count}",
+      "active_upstream": "Aktive Upstream-Verbindungen: {count}",
+      "requests_per_second": "Anfragen pro Sekunde (60 s): {rate}",
+      "bytes": "Gesendete Bytes: {sent} · empfangene Bytes: {received}",
+      "by_method": "Nach Methode",
+      "by_status": "Nach Status",
+      "by_status_class": "Nach Statusklasse",
+      "by_handler": "Nach Handler-Typ",
+      "empty_requests": "Noch keine Anfragen verarbeitet.",
+      "handler": "{handler}: {count} · Min. {min} ms · Ø {avg} ms · Max. {max} ms · p50 {p50} ms · p95 {p95} ms",
+      "most_requested": "Meistangefragte Pfade",
+      "most_error_prone": "Pfade mit den meisten Fehlern",
+      "no_paths": "Noch keine Pfade erfasst.",
+      "issues": "Probleme",
+      "no_issues": "Seit dem Start wurden keine Probleme erfasst.",
+      "issue": "[{kind}] {path} · {summary} · Vorkommen {count} · zuletzt {time}",
+      "occurrence": "{time} · {method} {path} · Ziel {target} · Status {status}{referer}",
+      "referer": " · verwiesen von {referer}",
+      "count_item": "{label}: {count}",
+      "path_item": "{path}: {count}"
+    },
+    "help": {
+      "title": "Tastaturhilfe",
+      "quit": "Server stoppen und TUI schließen",
+      "esc": "Aktives Fenster oder TUI schließen",
+      "diagnostics": "Live-Serverdiagnose umschalten",
+      "close": "Diese Hilfe schließen",
+      "licenses": "Open-Source-Lizenzen öffnen",
+      "settings": "Einstellungen und Designpräferenz",
+      "screen_reader": "Bildschirmausgabe: `cashttpd serve` in einem normalen Terminal ausführen."
+    },
+    "handler": {
+      "static_file": "statische Datei",
+      "directory_listing": "Verzeichnisliste",
+      "script_cgi": "Skript/CGI",
+      "cgi_bin": "cgi-bin/",
+      "framework_proxy": "Framework-Proxy",
+      "htaccess_denied": "durch .htaccess verweigert"
+    },
+    "issue": {
+      "broken_static_ref": "defekte statische Referenz",
+      "script_failure": "Skript-/CGI-Fehler",
+      "missing_interpreter": "Interpreter fehlt",
+      "framework_proxy_error": "Framework-Proxy-Fehler",
+      "access_control_denial": "Zugriffskontrolle verweigert",
+      "tls": "TLS-/Zertifikatsproblem",
+      "config_reload": "Problem beim Neuladen der Konfiguration"
+    },
+    "sandboxing": {
+      "unix": "nur Rechteabgabe (bei Start als root Wechsel zum cashttpd-Dienstkonto nach dem Binden); keine Prozessbaum-, cgroup/rlimit- oder seccomp-Isolierung für CGI-/Skript- oder Framework-Entwicklungsserverprozesse",
+      "other": "auf dieser Plattform weder Rechteabgabe noch Prozessisolierung; CGI-/Skript- und Framework-Entwicklungsserverprozesse laufen mit denselben Rechten wie cashttpd"
+    }
+  },
+  "cli": {
+    "about": "RFC-konformer HTTP/HTTPS-Server für die lokale Entwicklung.",
+    "version": {
+      "help": "Version und eingebettete Build-Metadaten ausgeben und beenden",
+      "output": "{binary} {version} (Commit {commit}, erstellt {date}){site}",
+      "site": " — {site}"
+    },
+    "config_test": {
+      "help": "Konfiguration prüfen und validieren, Fehler auf stderr ausgeben und mit 0 oder 78 (EX_CONFIG) beenden, ohne den Server zu starten"
+    },
+    "licenses": {
+      "help": "Vollständige eingebettete LICENSE.md einschließlich Drittanbieterangaben ausgeben und beenden"
+    },
+    "shell": {
+      "help": "Integrierte Shell-Vervollständigungen oder einen Initialisierungsbefehl ausgeben",
+      "action_required": "cashttpd: --shell benötigt completions oder init",
+      "action_unsupported": "cashttpd: nicht unterstützte --shell-Aktion: {action}",
+      "unavailable": "cashttpd: Shell-Vervollständigungen für {shell} nicht verfügbar",
+      "unsupported": "cashttpd: nicht unterstützte Completion-Shell: {shell}",
+      "write_error": "cashttpd: Shell-Vervollständigungen konnten nicht geschrieben werden: {error}"
+    },
+    "quiet": {
+      "help": "CLI-Ausgabe statt TUI erzwingen; mit serve nur das Startbanner ausgeben"
+    },
+    "daemon": {
+      "help": "CLI-Ausgabe unabhängig von den Terminalfunktionen erzwingen; zur Prüfung des Aufrufs akzeptiert"
+    },
+    "serve": {
+      "about": "HTTP/HTTPS-Server im Vordergrund starten",
+      "quiet": {
+        "help": "Laufende Zugriffs- und Fehlerzeilen unterdrücken"
+      }
+    },
+    "debug": {
+      "help": "Debug- und Tracing-Modus aktivieren"
+    },
+    "color": {
+      "help": "Farbe: auto (TTY-Erkennung) oder ein erkannter Wahr-/Falschwert",
+      "invalid": "auto oder ein erkannter Wahr-/Falschwert erwartet"
+    },
+    "license": {
+      "header": "{binary} {version} (Commit {commit}, erstellt {date})"
+    },
+    "config": {
+      "valid": "cashttpd: Konfiguration ist gültig",
+      "error": "cashttpd: Konfigurationsfehler: {error}"
+    },
+    "fatal": "cashttpd: schwerwiegender Fehler: {error}",
+    "banner": "{binary} {version} (CLI-Modus)",
+    "value": {
+      "when": "wann",
+      "action": "Aktion",
+      "shell": "Shell",
+      "address": "Adresse",
+      "port": "Port",
+      "directory": "Verzeichnis",
+      "fqdn": "FQDN",
+      "log_directory": "Verzeichnis",
+      "config_file": "Datei",
+      "line": "Zeile"
+    },
+    "help_sections": {
+      "usage": "Verwendung:",
+      "options": "Optionen",
+      "commands": "Befehle",
+      "help": "Hilfe anzeigen"
+    },
+    "parse_error": {
+      "invalid_arguments": "Die Befehlszeilenargumente sind ungültig.",
+      "unknown_argument": "Unbekanntes Argument: {argument}",
+      "invalid_subcommand": "Unbekannter Befehl: {command}",
+      "invalid_value": "Ungültiger Wert für {argument}: {value}",
+      "missing_value": "Für {argument} ist ein Wert erforderlich.",
+      "missing_required": "Erforderliches Argument fehlt: {argument}",
+      "too_many_values": "Zu viele Werte für {argument}.",
+      "too_few_values": "Ein Wert für {argument} fehlt.",
+      "argument_conflict": "Diese Argumente können nicht gemeinsam verwendet werden: {arguments}",
+      "no_equals": "Verwenden Sie {argument}=WERT, um den Wert dieser Option anzugeben.",
+      "try_help": "Verwenden Sie --help, um die verfügbaren Optionen anzuzeigen."
+    }
+  },
+  "server": {
+    "tls": {
+      "warning_prefix": "cashttpd: Warnung: {message}",
+      "live_cert_load_failed": "Aktives Let's-Encrypt-Zertifikat für {fqdn} gefunden, konnte aber nicht geladen werden; es wird auf die Alternative zurückgegriffen",
+      "acme_dir_failed": "ACME-Zertifikatsdateien für das Neuladen durch den Dienstbenutzer konnten nicht vorbereitet werden: {error}; selbstsigniertes Zertifikat wird verwendet",
+      "acme_request_failed": "ACME-Zertifikatsanforderung für {fqdn} fehlgeschlagen ({error}); selbstsigniertes Zertifikat wird verwendet",
+      "fqdn_required": "tls.enabled ist true, aber --fqdn/fqdn wurde nicht angegeben (bei aktiviertem TLS erforderlich)",
+      "protocol_versions_invalid": "Ungültige TLS-Protokollversionen: {error}",
+      "certificate_key_invalid": "Ungültiges TLS-Zertifikat/Schlüsselpaar: {error}",
+      "no_certificates": "Keine Zertifikate im fullchain-PEM gefunden",
+      "certificate_params_invalid": "Ungültige Zertifikatsparameter: {error}",
+      "key_generation_failed": "Schlüsselerzeugung fehlgeschlagen: {error}",
+      "self_signed_generation_failed": "Erzeugung des selbstsignierten Zertifikats fehlgeschlagen: {error}",
+      "handshake_timeout": "Zeitüberschreitung beim TLS-Handshake",
+      "acme": {
+        "account_key_generate_failed": "Erzeugung des ACME-Kontoschlüssels fehlgeschlagen",
+        "account_key_load_failed": "Laden des ACME-Kontoschlüssels fehlgeschlagen",
+        "new_account_failed": "ACME newAccount fehlgeschlagen: HTTP {status} {detail}",
+        "new_order_failed": "ACME newOrder fehlgeschlagen: HTTP {status} {detail}",
+        "new_order_response_invalid": "Ungültige ACME-newOrder-Antwort: {error}",
+        "authorizations_missing": "Autorisierungen fehlen in der ACME-newOrder-Antwort",
+        "finalize_url_missing": "Finalize-URL fehlt in der ACME-newOrder-Antwort",
+        "authorization_fetch_failed": "Abrufen der ACME-Autorisierung fehlgeschlagen: HTTP {status} {detail}",
+        "authorization_response_invalid": "Ungültige ACME-Autorisierungsantwort: {error}",
+        "http_challenge_missing": "ACME-Autorisierung enthält keine http-01-Challenge",
+        "challenge_token_missing": "ACME-Challenge-Token fehlt",
+        "challenge_url_missing": "ACME-Challenge-URL fehlt",
+        "challenge_trigger_failed": "Auslösen der ACME-Challenge fehlgeschlagen: HTTP {status} {detail}",
+        "authorization_not_valid": "ACME-Autorisierung wurde nicht gültig (Status: {status})",
+        "csr_params_failed": "CSR-Parameter: {error}",
+        "cert_key_failed": "Erzeugung des Zertifikatsschlüssels: {error}",
+        "csr_failed": "CSR-Erzeugung fehlgeschlagen: {error}",
+        "finalize_failed": "ACME finalize fehlgeschlagen: HTTP {status} {detail}",
+        "certificate_url_missing": "ACME-Auftrag hat keine Zertifikats-URL erzeugt",
+        "certificate_download_failed": "Download des ACME-Zertifikats fehlgeschlagen: HTTP {status}",
+        "directory_missing": "'{key}' fehlt im ACME-Verzeichnis",
+        "new_nonce_failed": "ACME newNonce fehlgeschlagen",
+        "nonce_missing": "Replay-Nonce fehlt in der ACME-newNonce-Antwort",
+        "public_key_encoding_invalid": "Unerwartete ECDSA-Public-Key-Kodierung",
+        "jws_sign_failed": "JWS-Signierung fehlgeschlagen",
+        "https_only": "Nur https://-URLs werden unterstützt",
+        "server_name_invalid": "Ungültiger TLS-Servername",
+        "setup_failed": "TLS-Einrichtung fehlgeschlagen: {error}",
+        "http_response_malformed": "Fehlerhafte HTTP-Antwort (Headerabschluss fehlt)",
+        "http_status_malformed": "Fehlerhafte HTTP-Statuszeile",
+        "get_failed": "GET {url} fehlgeschlagen: HTTP {status}",
+        "json_invalid": "Ungültiges JSON von {url}: {error}"
+      }
+    },
+    "startup": {
+      "listening": "cashttpd {version} lauscht auf {address} (Basisverzeichnis: {path}, {protocol})"
+    },
+    "proxy": {
+      "start_failed": "Framework-Entwicklungsserver konnte nicht gestartet werden ({kind}: {command}): {error}",
+      "upstream_status": "Upstream-Server gab Status {status} zurück",
+      "build_request_failed": "Upstream-Anfrage konnte nicht erstellt werden: {error}",
+      "connect_failed": "Verbindung zum Upstream {upstream} fehlgeschlagen: {error}",
+      "handshake_failed": "Upstream-HTTP/1.1-Handshake fehlgeschlagen: {error}",
+      "response_failed": "Upstream lieferte keine verwendbare Antwort: {error}"
+    },
+    "sidecar": {
+      "stopped": "Health-/Metriken-Sidecar wurde beendet: {error}",
+      "task_failed": "Health-/Metriken-Sidecar-Aufgabe fehlgeschlagen: {error}",
+      "restart_failed": "Health-/Metriken-Sidecar konnte nicht neu gestartet werden: {error}",
+      "listener_not_created": "Sidecar-Listener wurde trotz Aktivierung nicht erstellt",
+      "listener_missing": "Sidecar-Listener fehlt trotz Aktivierung"
+    },
+    "connection_error": "Verbindungsfehler von {address}: {error}",
+    "accept_error": "Fehler beim Annehmen der Verbindung: {error}",
+    "shutdown": {
+      "timeout": "Zeitüberschreitung beim geordneten Herunterfahren; aktive Verbindungen werden abgebrochen",
+      "complete": "cashttpd: Geordnetes Herunterfahren nach {duration} abgeschlossen, {count} Anfragen verarbeitet"
+    },
+    "reload": {
+      "failed": "Konfiguration konnte nicht neu geladen werden: {error}; vorherige Konfiguration bleibt erhalten",
+      "validation_failed": "Validierung der Konfigurationsneuladung fehlgeschlagen: {error}; vorherige Konfiguration bleibt erhalten",
+      "base_dir_change": "Änderung von base_dir von {old} zu {new} kann nicht live übernommen werden (Neustart erforderlich); aktuelles base_dir bleibt bestehen",
+      "listener_rebind_failed": "Listener konnte nicht an {address} (tls={tls}) neu gebunden werden: {error}; Betrieb über die vorherige Bindung wird fortgesetzt",
+      "tls_failed": "TLS-Zertifikat konnte nicht neu geladen werden: {error}; vorherige Konfiguration bleibt erhalten",
+      "sidecar_failed": "Sidecar konnte nicht neu geladen werden: {error}; vorherige Sidecar-Konfiguration bleibt erhalten",
+      "proxy_restart_failed": "Framework-Entwicklungsserver konnte nicht neu gestartet werden ({kind}: {command}): {error}",
+      "log_dir_failed": "Protokollverzeichnis {path} konnte nicht erstellt werden: {error}; vorherige Protokollkonfiguration bleibt erhalten",
+      "applied": "Konfigurationsneuladung angewendet{listener}",
+      "warning": "Warnung beim Neuladen der Konfiguration: {warning}"
+    },
+    "log": {
+      "reopen_failed": "cashttpd: Warnung: Protokoll {path} konnte nicht erneut geöffnet werden: {error}"
+    },
+    "http3": {
+      "listener_not_started": "HTTP/3-Listener wurde nicht gestartet: {error}",
+      "listener_not_started_on": "HTTP/3-Listener auf {address} wurde nicht gestartet: {error}"
+    },
+    "script": {
+      "empty_command": "script_handlers-Eintrag wurde zu einem leeren Befehl aufgelöst",
+      "interpreter_missing": "{program} ist nicht installiert",
+      "start_failed": "{program} konnte nicht gestartet werden: {error}",
+      "wait_failed": "Warten auf {program} fehlgeschlagen: {error}",
+      "exited": "{program} wurde mit {status} beendet",
+      "empty_output": "{program} hat keine Ausgabe zurückgegeben"
+    },
+    "access": {
+      "denied_order": "durch Order/Allow/Deny verweigert",
+      "denied_symlinks": "durch Options -FollowSymLinks verweigert",
+      "user_not_authorized": "Benutzer {user} nicht autorisiert (Require)"
+    },
+    "static": {
+      "not_found": "404 nicht gefunden"
+    },
+    "page": {
+      "debug_detail": "Der Debug-Modus ist aktiviert — Details zum serverseitigen Fehler:",
+      "debug_enabled": "Der Debug-Modus ist aktiviert.",
+      "index_of": "Verzeichnis von {path}",
+      "proxy_starting_title": "Wird gestartet…",
+      "proxy_starting_heading": "Das Framework wird gestartet…",
+      "proxy_starting_detail": "Der Entwicklungsserver für dieses Projekt startet noch. Diese Seite wird automatisch aktualisiert.",
+      "reason": {
+        "400": "Ungültige Anfrage",
+        "403": "Verboten",
+        "404": "Nicht gefunden",
+        "405": "Methode nicht erlaubt",
+        "413": "Inhalt zu groß",
+        "416": "Bereich nicht erfüllbar",
+        "500": "Interner Serverfehler",
+        "503": "Dienst nicht verfügbar",
+        "other": "Fehler"
+      }
+    },
+    "request_error": "Anfrage von {address} fehlgeschlagen: {error}"
+  },
+  "common": {
+    "enabled": "aktiviert",
+    "disabled": "deaktiviert",
+    "not_available": "nicht verfügbar"
+  },
+  "config": {
+    "warning": {
+      "unrecognized_value": "Warnung: Unbekannter Konfigurationswert für {setting}; die nächste Konfigurationsquelle wird verwendet."
+    },
+    "error": {
+      "listen_empty": "Die Listen-Adresse darf nicht leer sein.",
+      "tls_fqdn_required": "tls.enabled erfordert fqdn oder --fqdn.",
+      "sidecar_port_required": "daemon.sidecar.port ist erforderlich, wenn sidecar.enabled true ist.",
+      "sidecar_address_invalid": "daemon.sidecar.address muss eine IP-Adresse sein.",
+      "sidecar_service_unsupported": "daemon.sidecar.token.{service} ist kein unterstützter Dienst.",
+      "sidecar_token_empty": "daemon.sidecar.token.{service} darf nicht leer sein."
+    }
+  }
+}

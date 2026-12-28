@@ -94,9 +94,7 @@ jobs:
               file "target/$TARGET/release/$PROJECT_NAME" | grep -qE 'static-pie linked|statically linked'
               ;;
             *-apple-darwin)
-              LLVM_OBJDUMP="$(find "$(rustc --print sysroot)/lib/rustlib" -path '*/bin/llvm-objdump' -type f -print -quit)"
-              test -x "$LLVM_OBJDUMP"
-              dylibs="$("$LLVM_OBJDUMP" --macho --dylibs-used "target/$TARGET/release/$PROJECT_NAME")"
+              dylibs="$(llvm23-otool -L "target/$TARGET/release/$PROJECT_NAME")"
               printf '%s\n' "$dylibs"
               printf '%s\n' "$dylibs" | awk '
                 /^[[:space:]]*\/(System\/Library|usr\/lib)\// { next }
@@ -105,13 +103,18 @@ jobs:
               '
               ;;
             *-pc-windows-*)
-              WINDOWS_OBJDUMP="$(find "$(rustc --print sysroot)/lib/rustlib" -path '*/bin/llvm-objdump' -type f -print -quit)"
-              dependencies="$("$WINDOWS_OBJDUMP" -p "target/$TARGET/release/${PROJECT_NAME}.exe")"
+              dependencies="$(llvm23-objdump -p "target/$TARGET/release/${PROJECT_NAME}.exe")"
               printf '%s\n' "$dependencies"
-              if printf '%s\n' "$dependencies" | grep -Eiq 'DLL Name:[[:space:]]*(libgcc_s|libwinpthread|libstdc\+\+|libatomic|libgomp)[^[:space:]]*\.dll'; then
-                echo "MinGW runtime DLL dependency found in ${PROJECT_NAME}.exe" >&2
-                exit 1
-              fi
+              printf '%s\n' "$dependencies" | awk '
+                /DLL Name:/ {
+                  name=tolower($3)
+                  if (name ~ /^(kernel32|advapi32|bcrypt|bcryptprimitives|ntdll|ws2_32|user32)\.dll$/) next
+                  if (name ~ /^api-ms-win-.*\.dll$/) next
+                  print "non-Windows system DLL: " $3
+                  failed=1
+                }
+                END { exit failed }
+              '
               ;;
           esac
 
@@ -124,18 +127,98 @@ jobs:
   release:
     needs: build
     runs-on: ubuntu-latest
-    permissions:
-      # create GitHub release + upload assets
-      contents: write
-      # OIDC token for cosign / attest-build-provenance
-      id-token: write
-      # GitHub artifact attestations (SBOM, provenance)
-      attestations: write
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
         with:
           # required: full history needed to inspect and push tags
           fetch-depth: 0
+
+      - name: Rebuild release binaries inline
+        env:
+          VERSION: ${{ github.ref_name }}
+          COMMIT_ID: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          BUILD_EPOCH="$(date -u +%s)"
+          docker run --rm --entrypoint sh \
+            -e BUILD_EPOCH="$BUILD_EPOCH" \
+            -e COMMIT_ID="$COMMIT_ID" \
+            -e PROJECT_NAME="${GITHUB_REPOSITORY##*/}" \
+            -e VERSION="$VERSION" \
+            -v "$PWD:/work" -w /work casjaysdev/rust:latest -c '
+              set -eu
+              case "$VERSION" in v*|V*) VERSION="${VERSION#?}" ;; esac
+              export BUILD_EPOCH COMMIT_ID VERSION
+              for target in \
+                x86_64-unknown-linux-musl \
+                aarch64-unknown-linux-musl \
+                x86_64-pc-windows-gnu \
+                aarch64-pc-windows-gnullvm \
+                x86_64-apple-darwin \
+                aarch64-apple-darwin; do
+                case "$target" in
+                  x86_64-unknown-linux-musl) cargo --config .cargo/release-paths.toml build --release --target "$target" ;;
+                  *) cargo --config .cargo/release-paths.toml zigbuild --release --target "$target" ;;
+                esac
+              done
+              for target in \
+                x86_64-unknown-linux-musl \
+                aarch64-unknown-linux-musl \
+                x86_64-pc-windows-gnu \
+                aarch64-pc-windows-gnullvm \
+                x86_64-apple-darwin \
+                aarch64-apple-darwin; do
+                case "$target" in
+                  *-unknown-linux-musl)
+                    binary="target/$target/release/$PROJECT_NAME"
+                    ldd_output="$(ldd "$binary" 2>&1 || true)"
+                    printf '%s\n' "$ldd_output"
+                    printf '%s\n' "$ldd_output" | grep -Eiq 'not a dynamic executable|statically linked|linux-vdso' || exit 1
+                    ;;
+                  *-apple-darwin)
+                    dylibs="$(llvm23-otool -L "target/$target/release/$PROJECT_NAME")"
+                    printf '%s\n' "$dylibs"
+                    printf '%s\n' "$dylibs" | awk '
+                      NR == 1 { next }
+                      /^[[:space:]]*\/(System\/Library|usr\/lib)\// { next }
+                      NF { print "non-Apple dynamic library: " $1; failed=1 }
+                      END { exit failed }
+                    '
+                    ;;
+                  *-pc-windows-*)
+                    dependencies="$(llvm23-objdump -p "target/$target/release/$PROJECT_NAME.exe")"
+                    printf '%s\n' "$dependencies"
+                    printf '%s\n' "$dependencies" | awk '
+                      /DLL Name:/ {
+                        name=tolower($3)
+                        if (name ~ /^(kernel32|advapi32|bcrypt|bcryptprimitives|ntdll|ws2_32|user32)\.dll$/) next
+                        if (name ~ /^api-ms-win-.*\.dll$/) next
+                        print "non-Windows system DLL: " $3
+                        failed=1
+                      }
+                      END { exit failed }
+                    '
+                    ;;
+                esac
+              done
+            '
+
+      - name: Package rebuilt artifacts
+        run: |
+          set -euo pipefail
+          PROJECT_NAME="${GITHUB_REPOSITORY##*/}"
+          mkdir -p binaries
+          for entry in \
+            'x86_64-unknown-linux-musl:linux-amd64:' \
+            'aarch64-unknown-linux-musl:linux-arm64:' \
+            'x86_64-pc-windows-gnu:windows-amd64:.exe' \
+            'aarch64-pc-windows-gnullvm:windows-arm64:.exe' \
+            'x86_64-apple-darwin:darwin-amd64:' \
+            'aarch64-apple-darwin:darwin-arm64:'; do
+            IFS=: read -r target suffix extension <<< "$entry"
+            binary="$PROJECT_NAME$extension"
+            cp "target/$target/release/$binary" "binaries/$PROJECT_NAME-$suffix$extension"
+          done
 
       - name: Ensure release tag
         run: |
@@ -154,17 +237,6 @@ jobs:
             echo "::error::Tag '$tag' contains whitespace or control characters and is not a valid GitHub tag name."
             exit 1
           fi
-          git tag -d "$tag" 2>/dev/null || true
-          git push origin ":refs/tags/$tag" 2>/dev/null || true
-          git tag "$tag"
-          git push origin "refs/tags/$tag"
-
-      - name: Download all release artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
-        with:
-          path: binaries
-          pattern: ${{ github.event.repository.name }}-*
-          merge-multiple: true
 
       - name: Generate SBOM
         # `cargo-cyclonedx` is part of casjaysdev/rust:latest (verified
@@ -191,18 +263,23 @@ jobs:
           sha256sum * > sha256.txt
           sha512sum * > sha512.txt
 
-      - name: Create GitHub release
+      - name: Create Gitea release
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITEA_RELEASE_TOKEN: ${{ secrets.GITEA_RELEASE_TOKEN }}
         run: |
           set -euo pipefail
           tag="${GITHUB_REF#refs/tags/}"
-          gh release create "$tag" \
-            --repo "${{ github.repository }}" \
-            --title "$tag" \
-            --generate-notes \
-            binaries/*
-
-      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a  # v3.0.0
-        with:
-          subject-path: binaries/${{ github.event.repository.name }}-*
+          notes="$(git log -n 20 --pretty=format:'- %s (%h)' "$tag")"
+          api="${GITHUB_SERVER_URL}/api/v1/repos/${GITHUB_REPOSITORY}/releases"
+          release_id="$(curl -fsS -X POST "$api" \
+            -H "Authorization: token $GITEA_RELEASE_TOKEN" \
+            -H 'Content-Type: application/json' \
+            --data "$(jq -n --arg tag "$tag" --arg notes "$notes" '{tag_name:$tag,name:$tag,body:$notes,draft:false,prerelease:false}')" \
+            | jq -er '.id')"
+          for asset in binaries/*; do
+            name="$(basename "$asset")"
+            curl -fsS -X POST \
+              -H "Authorization: token $GITEA_RELEASE_TOKEN" \
+              --data-binary "@$asset" \
+              "$api/$release_id/assets?name=$name" >/dev/null
+          done

@@ -6,7 +6,6 @@ rust-version = "1.85"
 license      = "MIT"
 authors      = ["casapps"]
 repository   = "https://github.com/casapps/cashttpd"
-homepage     = "https://github.com/casapps/cashttpd"
 description  = "Rust-based build/release automation for cashttpd (executed inside Docker)"
 publish      = false
 

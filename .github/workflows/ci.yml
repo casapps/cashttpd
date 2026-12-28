@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -49,30 +49,13 @@ jobs:
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
       - run: cargo test --workspace --all-features
+      - run: cargo llvm-cov --workspace --all-features --fail-under-lines 60
 
   interop:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
       - run: bash tests/run-interop.sh
-
-  coverage:
-    runs-on: ubuntu-latest
-    container:
-      image: casjaysdev/rust:latest
-      options: "--user 0:0"
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
-      # IDEA.md does not declare a coverage threshold, so the PART 8 default
-      # of 60% applies. Using `cargo llvm-cov` rather than `cargo tarpaulin`
-      # — both are pre-installed in casjaysdev/rust:latest and AI.md PART 8
-      # permits either, but tarpaulin's ptrace-based instrumentation needs
-      # to disable ASLR via `personality()`, which fails with EPERM inside
-      # a GitHub Actions `container:`-scoped job (confirmed via a real CI
-      # run: "ASLR disable failed: EPERM: Operation not permitted").
-      # llvm-cov uses source-based instrumentation instead and needs no
-      # such syscall.
-      - run: cargo llvm-cov --workspace --all-features --fail-under-lines 60
 
   docs:
     runs-on: ubuntu-latest
@@ -110,7 +93,7 @@ jobs:
           diff <(normalize_license < LICENSE.committed-generated.md) <(normalize_license < LICENSE.generated.md)
 
   build:
-    needs: test
+    needs: [lint, test]
     runs-on: ubuntu-latest
     container:
       image: casjaysdev/rust:latest
@@ -118,16 +101,15 @@ jobs:
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
       - run: cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl
-
-  upload-artifacts:
-    needs: build
-    runs-on: ubuntu-latest
-    container:
-      image: casjaysdev/rust:latest
-      options: "--user 0:0"
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
-      - run: cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl
+      - name: Verify static linkage
+        run: |
+          set -euo pipefail
+          project_name="${GITHUB_REPOSITORY##*/}"
+          binary="target/x86_64-unknown-linux-musl/release/$project_name"
+          ldd_output="$(ldd "$binary" 2>&1 || true)"
+          printf '%s\n' "$ldd_output"
+          printf '%s\n' "$ldd_output" | grep -Eiq 'not a dynamic executable|statically linked|linux-vdso'
+          file "$binary" | grep -qE 'static-pie linked|statically linked'
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
           name: ${{ github.event.repository.name }}-linux-amd64

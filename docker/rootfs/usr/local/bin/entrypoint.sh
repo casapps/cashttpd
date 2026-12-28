@@ -38,7 +38,10 @@ if [ "$has_dir_flag" -eq 0 ] && [ "$1" = "$app_name" ] && [ "$2" = "serve" ]; th
       break
     fi
   done
-  [ -n "$base_dir" ] || { base_dir="/site"; mkdir -p "$base_dir"; }
+  [ -n "$base_dir" ] || {
+    base_dir="/site"
+    mkdir -p "$base_dir"
+  }
   set -- "$@" --dir "$base_dir"
 fi
 

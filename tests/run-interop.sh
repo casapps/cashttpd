@@ -53,13 +53,19 @@ project_tmp_real="$(realpath "$project_tmp_root")"
 runs_root_real="$(realpath "$runs_root")"
 case "${runs_root_real}/" in
   "${project_tmp_real}/runs/"*) ;;
-  *) printf 'test temp root escaped the project temp tree: %s\n' "$runs_root_real" >&2; exit 1 ;;
+  *)
+    printf 'test temp root escaped the project temp tree: %s\n' "$runs_root_real" >&2
+    exit 1
+    ;;
 esac
 task_tmp="$(mktemp -d "${runs_root_real}/cashttpd-XXXXXX")"
 task_tmp_real="$(realpath "$task_tmp")"
 case "${task_tmp_real}/" in
   "${runs_root_real}/"*) ;;
-  *) printf 'test temp directory escaped the project temp tree: %s\n' "$task_tmp_real" >&2; exit 1 ;;
+  *)
+    printf 'test temp directory escaped the project temp tree: %s\n' "$task_tmp_real" >&2
+    exit 1
+    ;;
 esac
 
 binary_path="${task_tmp_real}/cashttpd"

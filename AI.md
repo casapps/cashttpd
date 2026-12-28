@@ -263,9 +263,9 @@ The required deliverable for each supported target is **one statically linked de
 - No `glibc` runtime dependency on Linux release artifacts — musl by default. BSD release artifacts use the platform's native libc and are statically linked where the platform allows.
 - A BSD artifact may link the base system libc dynamically where the build environment has no static libraries for it; the static rule is about third-party libraries. It is cross-compiled in the Docker image when the image can link the target, and otherwise built and tested inside a QEMU/KVM guest of that BSD, the one toolchain environment allowed besides Docker, never on the host
 - No third-party `.so` / `.dylib` / `.dll` shipped alongside the binary
-- The static check, for every release target: On Linux musl, `readelf -d` shows no `NEEDED` entry and `readelf -l` shows no interpreter (a `static-pie` or statically linked ELF). A Windows executable imports only system DLLs (`KERNEL32`, `ADVAPI32`, `bcrypt`, `ntdll` and the `api-ms-win-*` Universal CRT forwarders), never a mingw runtime DLL or a third-party DLL. macOS and BSD follow the platform lines of the single-static-binary rule. A crate that vendors C is allowed when the release binary of every target passes this check; it was verified in `casjaysdev/rust:latest` for `rustls` with `aws-lc-rs` and `prefer-post-quantum` (`x86_64-unknown-linux-musl` static-pie, `aarch64-unknown-linux-musl` statically linked through `cargo zigbuild`, `x86_64-pc-windows-gnu` with system DLLs only; `aarch64-pc-windows-gnullvm` with system DLLs only).
+- The static check, for every release target: On Linux musl, `readelf -d` shows no `NEEDED` entry and `readelf -l` shows no interpreter (a `static-pie` or statically linked ELF). A Windows executable imports only Windows OS system DLLs (including `KERNEL32`, `ADVAPI32`, `bcrypt`, `bcryptprimitives`, `ntdll` and the `api-ms-*` Universal CRT forwarders), never a MinGW runtime DLL or a third-party DLL. macOS and BSD follow the platform lines of the single-static-binary rule. A crate that vendors C is allowed when the release binary of every target passes this check; it was verified in `casjaysdev/rust:latest` for `rustls` with `aws-lc-rs` and `prefer-post-quantum` (`x86_64-unknown-linux-musl` static-pie, `aarch64-unknown-linux-musl` statically linked through `cargo zigbuild`, `x86_64-pc-windows-gnu` with system DLLs only; `aarch64-pc-windows-gnullvm` with system DLLs only).
 - No `LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, or wrapper-script tricks to find runtime libs
-- `cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl` inside the Docker image MUST produce a binary that passes a "no unexpected dynamic deps" check (`ldd`, `otool -L`, `dumpbin /dependents`) appropriate to the target
+- `cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl` inside the Docker image MUST produce a binary that passes a "no unexpected dynamic deps" check (`ldd`, `llvm23-otool -L`, `llvm23-objdump -p`) appropriate to the target
 - X11 and Wayland are runtime-discovered display sockets, not link-time dependencies — see "X11 AND Wayland Are Both Required"
 - The GUI is not part of the default static artifact: when IDEA.md declares a GUI, it is the separate `gui` artifact ("GUI Build Separation")
 - Plugin systems, `dlopen` of arbitrary user code, and runtime extension loading from disk are forbidden unless IDEA.md explicitly defines a hardened plugin contract
@@ -976,7 +976,7 @@ rustflags = ["-C", "target-feature=+crt-static"]
 - The default release artifact MUST be a single statically linked binary per target (PART 0 → "Single Static Binary"); a declared GUI also produces the separate artifact defined by "GUI Build Separation"
 - Keep the static-link rustflags in `.cargo/release-paths.toml`, which only release commands load, and name `--target` on every one of them; never put `+crt-static` in `.cargo/config.toml`, `[build] rustflags` or `RUSTFLAGS`, because a command without `--target` (`cargo test`, `cargo clippy`, a coverage run) would apply it to proc-macros and build scripts on the musl image host, which cannot build them statically. Do not set `RUSTFLAGS` because it overrides configured rustflags. The image has no MSVC toolchain, so `*-pc-windows-msvc` is not an option; use musl targets for Linux; for BSDs, use the platform's native target triple and statically link where the platform allows
 - All runtime assets are embedded at compile time; the repo's `assets/` directory is build-time input only (PART 0 → "Self-Contained Assets")
-- A static-binary self-check runs as part of CI (`ldd` on Linux musl artifacts must show "not a dynamic executable" or only kernel-vDSO; `otool -L` on macOS must show only Apple-provided frameworks; `dumpbin /dependents` on Windows GNU/static-CRT builds must show no MinGW runtime DLLs)
+- A static-binary self-check runs as part of CI (`ldd` on Linux musl artifacts must show "not a dynamic executable" or only kernel-vDSO; `llvm23-otool -L` on macOS must show only Apple-provided frameworks; `llvm23-objdump -p` on Windows GNU/static-CRT builds must show only Windows OS system DLLs)
 - If a workspace is used, keep one top-level `Cargo.toml` as the build entry point
 - Recommended release profile in `Cargo.toml`:
 
@@ -1091,7 +1091,7 @@ The `assets/` directory in the repo holds source files (fonts, icons, default th
 
 - Primary binary follows the naming schema `{project_name}-{platform}-{arch}{.ext}` defined in PART 2 → "Binary Model" — single statically linked file, `-musl`/vendor/ABI tokens stripped
 - Each release MUST publish artifacts for at minimum: `{project_name}-linux-amd64`, `{project_name}-linux-arm64`, `{project_name}-windows-amd64.exe`, `{project_name}-windows-arm64.exe`, `{project_name}-darwin-amd64`, `{project_name}-darwin-arm64` (subset acceptable only when IDEA.md narrows platform scope)
-- A static-linkage verification step is part of release: `ldd` / `otool -L` / `dumpbin /dependents` output is captured and checked against an allowlist (kernel vDSO, Apple system frameworks, Windows kernel32/user32 etc.) — anything outside the allowlist fails the release
+- A static-linkage verification step is part of release: `ldd` / `llvm23-otool -L` / `llvm23-objdump -p` output is captured and checked against an allowlist (kernel vDSO, Apple system frameworks, Windows OS system DLLs) — anything outside the allowlist fails the release
 - No companion files (no `.so`, `.dylib`, `.dll`, no asset bundles, no font directories) ship next to the binary
 - Include two aggregate checksum files covering every other published asset — `sha256.txt` (SHA-256) and `sha512.txt` (SHA-512), standard `{hash}  {filename}` format — uploaded as release assets; neither manifest is included in either list, and both use the same pre-captured asset list; never per-artifact sidecar files
 - Include release notes that describe actual changes
@@ -1250,7 +1250,7 @@ By default `casjaysdev/rust:latest` carries no GUI-stack C dev libraries at link
 - **X11**: prefer the pure-Rust `x11rb` crate (no `libX11` involvement at any stage). `x11-dl` is **also acceptable** — it uses runtime `dlopen` and contributes no link-time C dep. Do **not** use `x11`, `xlib-sys`, or any other crate that resolves libX11 symbols at link time.
 - **Wayland**: use `wayland-client` / `wayland-rs` with the `dlopen` feature enabled (or an equivalent runtime-loading mode). The binary then opens `libwayland-client.so` lazily at runtime if Wayland is detected, but contains no link-time dependency on it.
 - **OpenGL / EGL / Vulkan**: when in scope, use Rust loaders that resolve symbols at runtime (e.g., `libloading`, or `glow` / `ash` configured for runtime loading) so the binary stays portable across hosts with different GPU stacks.
-- After every release build, the static-linkage check (`ldd`, `otool -L`, `dumpbin /dependents`) MUST confirm there is no link-time dependency on `libX11` / `libwayland-client` / `libGL` / `libEGL` / `libVulkan`. With `x11rb`, `libX11` will not appear in the runtime `dlopen` set either; with `x11-dl` it will appear only when an X11 session is actually used.
+- After every release build, the static-linkage check (`ldd`, `llvm23-otool -L`, `llvm23-objdump -p`) MUST confirm there is no link-time dependency on `libX11` / `libwayland-client` / `libGL` / `libEGL` / `libVulkan`. With `x11rb`, `libX11` will not appear in the runtime `dlopen` set either; with `x11-dl` it will appear only when an X11 session is actually used.
 
 ### CI/CD Workflow Pattern
 
@@ -1651,6 +1651,7 @@ log:
 | `1`, `y`, `t`, `yes`, `true`, `on`, `ok`, `okay`, `enable`, `enabled`, `yep`, `yup`, `yeah`, `ja`, `aye`, `si`, `oui`, `da`, `hai`, `affirmative`, `accept`, `allow`, `grant`, `agree`, `approve`, `confirm`, `permit`, `include`, `active`, `sure`, `totally`, `always` | `0`, `n`, `f`, `no`, `false`, `off`, `disable`, `disabled`, `nope`, `nah`, `nay`, `nee`, `nix`, `nein`, `non`, `niet`, `iie`, `lie`, `negative`, `reject`, `block`, `revoke`, `deny`, `disagree`, `decline`, `cancel`, `forbid`, `exclude`, `inactive`, `noway`, `never`, `none` |
 
 - Empty or unset uses the default. An unrecognized configuration value is warned once and ignored; unrecognized input from a user is an error.
+- `NO_COLOR` is a standard non-empty sentinel, not a boolean setting: follow the non-empty rule in "NO_COLOR Support" and do not pass it through the truthy/falsey helpers.
 - **Never hardcode a boolean:** every boolean that is read (configuration, environment, flag, form field, cookie, query, prompt reply) goes through these truthy/falsey words; never compare it with a literal `yes`, `no`, `1`, `0`, `true`, `false` or `on`.
 - **`ask` is neither truthy nor falsey:** it means ask the user. A setting that offers `ask` beside the boolean words prompts, and the reply is parsed with these words; an empty reply takes the prompt's default and any other unrecognized reply asks again. Where nobody can be asked (no TTY, a service, a non-interactive run) the prompt's default applies. On a setting that does not offer it, `ask` is an invalid value.
 
@@ -1688,14 +1689,54 @@ log:
 | **Durations** | Largest fitting unit, at most two units, correct singular/plural: <60 s → seconds · ≥60 s → minutes · ≥60 min → hours · ≥24 h → days | `1 second` · `45 seconds` · `3 minutes` · `2 minutes 5 seconds` · `2 hours` · `1 hour 30 minutes` · `3 days 4 hours` |
 | **Sizes** | 1024 boundaries, full unit names, singular/plural, at most one decimal (drop `.0`): bytes → kilobytes → megabytes → gigabytes → terabytes | `1 byte` · `512 bytes` · `1 kilobyte` · `2.5 megabytes` · `5 gigabytes` · `1.2 terabytes` |
 | **Counts** | Locale-aware thousands separators | `12,847` |
-| **Timestamps** | Display format `%B %d, %Y at %H:%M:%S %Z` (zero-padded day) for English; another language uses its own locale layout, month names and digits (the same `format.datetime` contract as the server templates), in the local zone | `January 05, 2026 at 14:03:07 UTC` |
+| **Timestamps** | English uses %B %d, %Y at %H:%M:%S %Z in this language's formatter syntax; each locale supplies its own `format.datetime`, month names and digits, in the local zone | `January 05, 2026 at 14:03:07 UTC` |
 
 | Rule | Detail |
 |------|--------|
 | **Shared helpers** | One implementation: `format::duration()` / `format::size()` / `format::count()` in the shared/common formatting module — never per-surface ad-hoc formatting |
-| **i18n** | Unit names go through translation keys (`format.seconds_one`, `format.seconds_other`, …) with per-language plural rules — never hardcoded English unit strings |
+| **i18n** | Unit names use plurals.format.seconds with the locale's CLDR categories (Localization and Translation); never flat _one / _other keys or hardcoded English unit strings |
 | **Raw value preserved** | GUI/TUI surfaces MAY carry the machine value in a tooltip or detail view; the visible text is always the human form |
 | **Machine surfaces unchanged** | `--json`/`--plain` output and log files keep raw base units (seconds, bytes) — formatting is a presentation concern only |
+
+
+### Localization and Translation
+
+Standalone applications own this localization contract; it does not depend on SERVER.md. Every user-facing string in GUI, TUI, CLI, help, accessibility labels and notifications is translated. Machine-readable output keeps stable field names and machine values; logs keep stable event identifiers and machine timestamps.
+
+| Rule | Contract |
+|------|----------|
+| **Shipped locales** | Ship en, es, fr, de, it and ar in every application. An additional language requires its locale file, registry metadata (language code, native name, text direction and CLDR plural categories), a complete translation, and its README language-list entry in the same change. |
+| **Catalog location and shape** | Store one UTF-8 JSON catalog per language at src/common/i18n/locales/{lang}.json. Each catalog has meta fields language, name, native_name, direction and version, then stable dotted message-key objects such as common.save, errors.invalid_input, format.datetime and plurals.items. en.json defines the message-key set; every catalog has the same message keys and the same named interpolation variables. |
+| **Plural messages** | Put counted messages under plurals.{name} as objects keyed by CLDR category; never use flat keys such as seconds_one and seconds_other. English and German use one/other; Spanish, French and Italian use one/many/other; Arabic uses zero/one/two/few/many/other. other is required; zero may be added for an explicit zero-count message. Every category required by that locale is present, and every non-count placeholder is identical across categories and locales. Example: plurals.items.one = "{count} item", plurals.items.other = "{count} items"; Arabic supplies all six categories. |
+| **Date and time** | Every locale defines format.date, format.time and format.datetime using the formatter syntax for that language. Go uses January 02, 2006 at 15:04:05 MST. Rust and Blood use the formatter syntax of the selected date/time library, documented in IDEA.md. Locale files supply the localized layout, month names, digits and day-period words; app output uses the user's local time zone (TZ when valid, otherwise the operating-system zone). Machine-readable timestamps remain RFC 3339 UTC. |
+| **Translation changes** | Add, change or remove a message in en.json and update the same key in every shipped locale in that change. Translate the meaning rather than copying English wording; preserve named placeholders and required plural categories. A missing key is a validation failure, not a user-visible key name or silent empty string. |
+
+~~~json
+{
+  "meta": {
+    "language": "en",
+    "name": "English",
+    "native_name": "English",
+    "direction": "ltr",
+    "version": "1.0.0"
+  },
+  "format": {
+    "datetime": "%B %d, %Y at %H:%M:%S %Z"
+  },
+  "plurals": {
+    "items": {
+      "one": "{count} item",
+      "other": "{count} items"
+    }
+  }
+}
+~~~
+
+format.datetime uses the equivalent Go reference-time layout in Go catalogs; the JSON structure and message meaning remain the same across languages.
+
+### Translating
+
+When adding or changing user-facing copy, update every locale catalog in the same change. Reviewers check that the translation preserves meaning, placeholders, plural categories, accessibility labels and date/time layout. A native-speaker review is welcome and does not block a change; the application test gate validates locale-file presence, message-key parity, placeholder parity and required CLDR categories.
 
 ## NO_COLOR Support
 
@@ -2165,8 +2206,23 @@ Rust projects never have `build-toolchain.yml` — `casjaysdev/rust:latest` is m
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
 | `ci.yml` | push + pull_request + weekly schedule (security jobs only on schedule) | `cargo fmt --check`, `cargo clippy`, `cargo test`, coverage gate, `cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl`, truffleHog secret scan, workflow-policy SHA check, `cargo audit`, Trivy image scan |
-| `release.yml` | tag push (a stable tag, with or without a leading `v` or `V`) + workflow_dispatch | Build statically linked artifacts for the supported target matrix, sign, upload to GitHub Releases, publish SBOM and checksums |
+| `release.yml` | tag push (a stable tag, with or without a leading `v` or `V`) + `workflow_dispatch` | Build statically linked artifacts for the supported target matrix, sign, publish to the hosting provider's Releases API, and upload the SBOM and checksums |
 | `docker.yml` | non-documentation push to `main`, version tags, `*-beta` tags + workflow_dispatch | Publish the multi-architecture container image ("Container Image Publishing") |
+
+
+### Release Publication, Credentials and Provenance
+
+Every stable-tag Release job publishes its binaries, release notes, aggregate checksums and SBOM to the hosting provider's release page. Jenkins publishes to that same provider release API; keeping artifacts only in Jenkins is not a release. The GitHub/Gitea/Forgejo workflow files use that provider's API endpoint, never a hard-coded GitHub endpoint for another host.
+
+| Provider | Credential | Minimum permission |
+|----------|------------|--------------------|
+| GitHub Actions | GITHUB_TOKEN supplied to the job | contents: write only on the release job; add id-token: write and attestations: write only for GitHub artifact attestation |
+| Gitea Actions | Repository secret `GITEA_RELEASE_TOKEN` | A token limited to the one repository with the minimum release write permission supported by the instance; a built-in job token is acceptable only when the instance grants it release API write access |
+| Forgejo Actions | Repository secret `FORGEJO_RELEASE_TOKEN` | A token limited to the one repository with the minimum release write permission supported by the instance; a built-in job token is acceptable only when the instance grants it release API write access |
+| GitLab CI | $CI_JOB_TOKEN with the native release: job keyword | No separately stored release token; when a job calls the Releases API directly, use a project access token with api scope |
+| Jenkins | Secret-text credential selected by `JENKINS_RELEASE_CREDENTIAL_ID`: `github-release-token`, `gitea-release-token`, `forgejo-release-token` or `gitlab-release-token` | The credential matches the hosting provider and has only the permission listed for that provider |
+
+No release credential grants write permission to pull-request jobs. Jenkins uses its provider credential only in the tag-gated Release stage and uploads the same assets the provider-native workflow publishes. Checksums and the SBOM are always attached to the provider release. Provenance is attached only when the CI identity can produce a verifiable provider-native or Sigstore attestation; use the CI identity/OIDC permission for attestation, never the release-upload token. If the provider or Jenkins identity has no supported attestation path, publish the release without claiming provenance.
 
 In addition to the workflows, every repository ships:
 
@@ -2202,13 +2258,13 @@ CI MUST fail on all providers when tests, coverage gates, secret scans, dependen
 | Gitea | `.gitea/workflows/docker.yml` | the server's own host | `secrets.PKG_REGISTRY_TOKEN`, a package-scoped token (the job token is not accepted by the registry) | the token's package write scope |
 | Forgejo | `.forgejo/workflows/docker.yml` | the server's own host | `secrets.PKG_REGISTRY_TOKEN`, as for Gitea | the token's package write scope |
 | GitLab | `docker` job of `.gitlab-ci.yml`, release stage | `$CI_REGISTRY_IMAGE` | `$CI_REGISTRY_USER` and `$CI_REGISTRY_PASSWORD` (set by GitLab) | none to declare |
-| Jenkins | `Docker` stage of the `Jenkinsfile` | the `REGISTRY` environment value | the Secret text credential named by `GIT_CREDENTIALS_ID`, username `PROJECT_ORG` | the token's package write scope |
+| Jenkins | `Docker` stage of the `Jenkinsfile` | the `REGISTRY` environment value | the Secret text credential selected by `JENKINS_PACKAGE_CREDENTIAL_ID`, username `PROJECT_ORG` | the token's package write scope |
 
 Every publishing workflow also pushes the same tags to a third-party registry when `DOCKER_USERNAME` is set: host `DOCKER_REGISTRY` (default `docker.io`), namespace `DOCKER_ORG` falling back to `DOCKER_USERNAME`, and the secret `DOCKER_TOKEN`. On GitHub, Gitea and Forgejo the names are repository or organization variables plus the secret; on GitLab they are CI/CD variables; on Jenkins `DOCKER_USERNAME`, `DOCKER_REGISTRY` and `DOCKER_ORG` are environment values and the token is a Secret text credential whose ID in the credentials store is `DOCKER_TOKEN`, bound with `withCredentials` to the `DOCKER_TOKEN` variable. Without `DOCKER_USERNAME` these steps are skipped.
 
 The login chooses its token by server: `secrets.GITHUB_TOKEN` on `github.com` and `secrets.PKG_REGISTRY_TOKEN` everywhere else. There is no fallback between them: on Gitea or Forgejo a missing `PKG_REGISTRY_TOKEN` fails the login, and the job token is never sent in its place.
 
-On Jenkins the `Jenkinsfile` sets `GIT_CREDENTIALS_ID` in its `environment` block to the ID of a Secret text credential (`github-token`, `gitea-token`, `forgejo-token` or `gitlab-token`) holding a token with package write access. The `Docker` stage binds it with `withCredentials` and runs `docker login {registry host} -u ${PROJECT_ORG} --password-stdin`; the token alone authenticates, and the username is `PROJECT_ORG`.
+On Jenkins the `Jenkinsfile` sets `JENKINS_PACKAGE_CREDENTIAL_ID` in its `environment` block to the ID of a Secret text credential (`github-package-token`, `gitea-package-token`, `forgejo-package-token` or `gitlab-package-token`) holding a token with package write access. The `Docker` stage binds it with `withCredentials` and runs `docker login {registry host} -u ${PROJECT_ORG} --password-stdin`; the token alone authenticates, and the username is `PROJECT_ORG`. `JENKINS_RELEASE_CREDENTIAL_ID` is separate and is used only by the tag-gated Release stage.
 
 GitLab and Jenkins publish with `docker buildx build --platform linux/amd64,linux/arm64 --push` and the same tags. The GitHub, Gitea and Forgejo file is the same file:
 
@@ -2381,7 +2437,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -2428,17 +2484,15 @@ jobs:
 
   vuln-scan:
     runs-on: ubuntu-26.04
+    container:
+      image: casjaysdev/rust:latest
+      options: "--user 0:0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       # step-level gate: hashFiles() is not valid in a job-level if
-      - name: cargo audit (inside casjaysdev/rust:latest)
+      - name: cargo audit
         if: hashFiles('Cargo.lock') != ''
-        run: |
-          IMAGE="casjaysdev/rust:latest"
-          docker run --rm -i \
-            --name "$(basename "$GITHUB_REPOSITORY")-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
-            -v "$PWD":/work -w /work "$IMAGE" cargo audit
-
+        run: cargo audit
   image-scan:
     runs-on: ubuntu-26.04
     steps:
@@ -2506,7 +2560,7 @@ Build failed → this is a bug, not a note for later; diagnose the root cause an
 
 ## Suggested CI Steps
 
-CI runs every Rust step inside `casjaysdev/rust:latest`. CI MUST NOT install a Rust toolchain on the runner and call `cargo` directly — and MUST NOT run quality-gate commands inside the runtime image (`docker/Dockerfile`), which contains only the final binary. Use `casjaysdev/rust:latest` for all build, test, lint, and doc steps.
+Every Rust toolchain job in `ci.yml` and `release.yml` uses the job-level `container: image: casjaysdev/rust:latest` with `options: "--user 0:0"`; its steps invoke `cargo` and the image tools directly, without nested `docker run`. Jobs that need a host Docker daemon or provider-native security actions stay on the host runner and do not run Rust toolchain commands. The Docker-wrapped commands in this section show the equivalent local/Makefile invocation only. CI MUST NOT install a Rust toolchain on the runner or run quality-gate commands inside the runtime image (`docker/Dockerfile`), which contains only the final binary.
 
 **Single time source (all providers — GitHub Actions, Gitea/Forgejo, GitLab CI, Jenkins):** every CI job that builds binaries or images captures `BUILD_EPOCH="$(date -u +%s)"` exactly once (GitHub / Gitea / Forgejo: `echo "BUILD_EPOCH=${BUILD_EPOCH}" >> "$GITHUB_ENV"`; GitLab CI and Jenkins: a shell/environment variable set at the top of the stage). Every `cargo build` step exports `BUILD_EPOCH` in its environment so `build.rs` embeds it, every image build passes `--build-arg BUILD_EPOCH="${BUILD_EPOCH}"`, and `BUILD_DATE` is only ever derived from it — `BUILD_DATE="$(date -u -d "@${BUILD_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)"` — where an OCI `org.opencontainers.image.created` annotation needs it. `BUILD_DATE` is never independently captured and never consumed by the cargo build.
 
@@ -2593,8 +2647,8 @@ for TARGET in x86_64-unknown-linux-musl aarch64-unknown-linux-musl \
   # Verify static/expected linkage for this target — fails the build if
   # unexpected dynamic deps appear. Use the appropriate inspector per target family:
   #   Linux musl     → ldd  (expect "not a dynamic executable" / "statically linked")
-  #   Apple darwin   → otool -L (expect only Apple-provided frameworks)
-  #   Windows GNU    → dumpbin /dependents (expect no MinGW runtime DLLs; image has no MSVC toolchain)
+  #   Apple darwin   → llvm23-otool -L (expect only Apple-provided frameworks)
+  #   Windows GNU    → llvm23-objdump -p (expect only Windows system DLLs; image has no MSVC toolchain)
   case "$TARGET" in
     *-unknown-linux-musl)
       docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
@@ -2602,21 +2656,21 @@ for TARGET in x86_64-unknown-linux-musl aarch64-unknown-linux-musl \
       ;;
     *-apple-darwin)
       docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
-        sh -c "otool -L target/$TARGET/release/{project_name}"
+        sh -c "llvm23-otool -L target/$TARGET/release/{project_name}"
       ;;
     *-pc-windows-*)
       docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
-        sh -c "dumpbin /dependents target/$TARGET/release/{project_name}.exe"
+        sh -c "llvm23-objdump -p target/$TARGET/release/{project_name}.exe"
       ;;
   esac
 done
 
 # Generate the SBOM (CycloneDX) — published alongside the release artifacts.
-# `cargo cyclonedx --format json` writes `bom.json` next to Cargo.toml; rename
+# `--override-filename bom` writes `bom.cdx.json` next to Cargo.toml; copy it
 # into binaries/ for inclusion in the release.
 docker run --rm --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
-  cargo cyclonedx --format json
-cp bom.json "binaries/{project_name}-bom.json"
+  cargo cyclonedx --format json --override-filename bom
+cp bom.cdx.json "binaries/{project_name}-bom.json"
 
 # Aggregate checksums over every release asset, generated last so the SBOM is
 # included. The file list is captured first so the checksum files never hash
@@ -2811,7 +2865,7 @@ Never use a GitHub Actions badge for a GitLab or Gitea project — the CI badge 
 | **Per-record provenance** | When records come from several sources, every record or file carries a `source` key that names its entry in the third-party notices |
 | **Unknown or unusable terms** | Content with no stated license, a license that forbids redistribution, a site that forbids scraping, or an unknown origin is NOT embedded. The project asks the user instead of guessing |
 | **Generated content** | It counts as the project's own only when the user says so, and is never presented with an invented source |
-| **Project translations** | Strings translated for the project under the localization rule (by the AI or a human translator, I18N & A11Y → "Translating") are the project's own work and need no source record; a human translator's pull request is under the project license. A translation copied from another project, a service or a third-party catalogue is third-party content and follows every row above |
+| **Project translations** | Strings translated for the project under the localization rule (by the AI or a human translator, "Localization and Translation" → "Translating") are the project's own work and need no source record; a human translator's pull request is under the project license. A translation copied from another project, a service or a third-party catalogue is third-party content and follows every row above |
 
 ## Licensing Policy
 
@@ -3049,14 +3103,14 @@ Drift between `Cargo.lock` and the generated section of `LICENSE.md` is a CI fai
 ## Implementation Checklist
 
 - [ ] `ci.yml` and `release.yml` use `container: image: casjaysdev/rust:latest` — no `ensure-build-image` pre-flight, no `build-toolchain.yml`
-- [ ] Core logic is shared across GUI/TUI/CLI
-- [ ] Runtime mode auto-detect follows GUI → TUI → CLI priority
-- [ ] GUI is not auto-selected in SSH/MOSH/remote-shell contexts
+- [ ] Core logic is shared across the GUI, TUI and CLI surfaces declared in IDEA.md
+- [ ] Runtime mode auto-detect follows GUI → TUI → CLI priority among the surfaces declared in IDEA.md
+- [ ] If GUI is declared, it is not auto-selected in SSH/MOSH/remote-shell contexts
 - [ ] If GUI is in scope, both X11 and Wayland backends are supported and runtime-selected
 - [ ] Display I/O has no **link-time** C dependency: X11 via `x11rb` (pure Rust) or `x11-dl` (dlopen); Wayland via `wayland-client` / `wayland-rs` with the `dlopen` feature
-- [ ] TUI is avoided for `TERM=dumb`, non-TTY, and plain-output contexts
-- [ ] CLI works for non-interactive/scripted use
-- [ ] `--shell completions` and `--shell init` work in every supported shell (CLI surface), and completion works in any position and order
+- [ ] If TUI is declared, it is avoided for `TERM=dumb`, non-TTY, and plain-output contexts
+- [ ] If CLI is declared, it works for non-interactive/scripted use
+- [ ] If CLI is declared, `--shell completions` and `--shell init` work in every supported shell, and completion works in any position and order
 - [ ] Privilege escalation is optional and explicit-request only
 - [ ] Config/data/cache/log paths use per-user defaults unless system scope was explicitly requested
 - [ ] One stable temp root is `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/`; build, test, and CI reuse the canonical Rust caches, and run-specific children are removed after use
@@ -3064,7 +3118,7 @@ Drift between `Cargo.lock` and the generated section of `LICENSE.md` is a CI fai
 - [ ] Dependencies are pure Rust where a viable pure-Rust crate exists (PART 5 → "Pure-Rust Library Stack"); each `*-sys` crate is justified in IDEA.md and statically linked
 - [ ] `cargo tree` was reviewed — no surprise transitive `*-sys` dependencies
 - [ ] Every AGPL code dependency has the required license review and scoped exception; `distribution_license` reflects the actual application distribution license only when that license changes (PART 11 → "License Compliance")
-- [ ] User-visible licenses surface exists: CLI `--licenses`, TUI "Licenses" entry, GUI "About → Open Source Licenses" — all reading the same embedded `LICENSE.md`
+- [ ] Each declared interactive surface exposes licenses: CLI `--licenses`, TUI "Licenses" entry, GUI "About → Open Source Licenses" — all reading the same embedded `LICENSE.md`
 - [ ] App runs end-to-end from the binary alone on an air-gapped machine — no first-run downloads
 - [ ] No plugin or runtime extension loading from disk unless IDEA.md defines a hardened plugin contract
 - [ ] `release.txt` / `site.txt` precedence is preserved
@@ -3114,13 +3168,13 @@ rerun the lint gate until it passes.
 - [ ] Release notes match actual changes
 - [ ] Aggregate `sha256.txt` and `sha512.txt` manifests are published as release assets, covering every other artifact and excluding both manifests from their lists
 - [ ] Each release artifact is a single statically linked binary — no companion `.so` / `.dylib` / `.dll` / asset bundle
-- [ ] Static-linkage check (`ldd` / `otool -L` / `dumpbin /dependents`) was run and recorded for every published target
+- [ ] Static-linkage check (`ldd` / `llvm23-otool -L` / `llvm23-objdump -p`) was run and recorded for every published target
 - [ ] `LICENSE.md` regenerated and committed if `Cargo.lock` changed; CI license-drift check is green
 - [ ] Release materials accurately identify the project license and separately licensed components; required copyleft, source, relinking, replacement, and notice obligations are met
 - [ ] Artifact filenames follow `{project_name}-{platform}-{arch}{.ext}` with `-musl`/vendor/ABI tokens stripped
 - [ ] Artifacts cover the supported target matrix declared in IDEA.md (defaults: `{project_name}-linux-{amd64,arm64}`, `{project_name}-windows-{amd64,arm64}.exe`, `{project_name}-darwin-{amd64,arm64}`)
 - [ ] SBOM generated via `cargo-cyclonedx` and published with the release; provenance/attestation included when the platform supports it
-- [ ] Packaging metadata matches supported GUI/TUI/CLI surfaces
+- [ ] Packaging metadata matches the GUI/TUI/CLI surfaces declared in IDEA.md
 
 ## Red Flags (Stop and Ask Human)
 

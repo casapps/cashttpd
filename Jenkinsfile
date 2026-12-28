@@ -9,7 +9,8 @@ pipeline {
     environment {
         RUST_IMAGE = 'casjaysdev/rust:latest'
         PROJECT_NAME = "${env.JOB_NAME.tokenize('/').last()}"
-        GIT_CREDENTIALS_ID = 'github-token'
+        RELEASE_CREDENTIALS_ID = 'github-release-token'
+        PACKAGE_CREDENTIALS_ID = 'github-token'
     }
 
     stages {
@@ -43,27 +44,12 @@ pipeline {
                     }
                     steps {
                         sh 'cargo test --workspace --all-features'
+                        sh 'cargo llvm-cov --workspace --all-features --fail-under-lines 60'
                     }
                 }
                 stage('Interop') {
                     steps {
                         sh 'bash tests/run-interop.sh'
-                    }
-                }
-                stage('Coverage') {
-                    agent {
-                        docker { image "${RUST_IMAGE}"; reuseNode true }
-                    }
-                    steps {
-                        // IDEA.md does not declare a coverage threshold, so the
-                        // PART 8 default of 60% applies. Using `cargo llvm-cov`
-                        // rather than `cargo tarpaulin` — both are pre-installed
-                        // and AI.md PART 8 permits either, but tarpaulin's
-                        // ptrace-based instrumentation needs `personality()` to
-                        // disable ASLR, which fails with EPERM inside a
-                        // containerized CI job (confirmed on GitHub Actions;
-                        // llvm-cov avoids the risk entirely, kept consistent here).
-                        sh 'cargo llvm-cov --workspace --all-features --fail-under-lines 60'
                     }
                 }
                 stage('Docs') {
@@ -188,7 +174,7 @@ pipeline {
             steps {
                 script {
                     def runPublish = {
-                        withCredentials([string(credentialsId: env.GIT_CREDENTIALS_ID, variable: 'REGISTRY_TOKEN')]) {
+                        withCredentials([string(credentialsId: env.PACKAGE_CREDENTIALS_ID, variable: 'REGISTRY_TOKEN')]) {
                     sh '''
                         set -eu
                         url="${GIT_URL%.git}"
@@ -370,9 +356,7 @@ pipeline {
                                             file "target/$TARGET/release/$PROJECT_NAME" | grep -qE 'static-pie linked|statically linked'
                                             ;;
                                           *-apple-darwin)
-                                            LLVM_OBJDUMP="$(find "$(rustc --print sysroot)/lib/rustlib" -path '*/bin/llvm-objdump' -type f -print -quit)"
-                                            test -x "$LLVM_OBJDUMP"
-                                            dylibs="$("$LLVM_OBJDUMP" --macho --dylibs-used "target/$TARGET/release/$PROJECT_NAME")"
+                                            dylibs="$(llvm23-otool -L "target/$TARGET/release/$PROJECT_NAME")"
                                             printf '%s\n' "$dylibs"
                                             printf '%s\n' "$dylibs" | awk '
                                               /^[[:space:]]*\/(System\/Library|usr\/lib)\// { next }
@@ -381,13 +365,18 @@ pipeline {
                                             '
                                             ;;
                                           *-pc-windows-*)
-                                            WINDOWS_OBJDUMP="$(find "$(rustc --print sysroot)/lib/rustlib" -path '*/bin/llvm-objdump' -type f -print -quit)"
-                                            dependencies="$("$WINDOWS_OBJDUMP" -p "target/$TARGET/release/${PROJECT_NAME}.exe")"
+                                            dependencies="$(llvm23-objdump -p "target/$TARGET/release/${PROJECT_NAME}.exe")"
                                             printf '%s\n' "$dependencies"
-                                            if printf '%s\n' "$dependencies" | grep -Eiq 'DLL Name:[[:space:]]*(libgcc_s|libwinpthread|libstdc\+\+|libatomic|libgomp)[^[:space:]]*\.dll'; then
-                                              echo "MinGW runtime DLL dependency found in ${PROJECT_NAME}.exe" >&2
-                                              exit 1
-                                            fi
+                                            printf '%s\n' "$dependencies" | awk '
+                                              /DLL Name:/ {
+                                                name=tolower($3)
+                                                if (name ~ /^(kernel32|advapi32|bcrypt|bcryptprimitives|ntdll|ws2_32|user32)\.dll$/) next
+                                                if (name ~ /^api-ms-win-.*\.dll$/) next
+                                                print "non-Windows system DLL: " $3
+                                                failed=1
+                                              }
+                                              END { exit failed }
+                                            '
                                             ;;
                                         esac
                                     '''
@@ -418,6 +407,41 @@ pipeline {
                             sha256sum * > sha256.txt
                             sha512sum * > sha512.txt
                         '''
+                        withCredentials([string(credentialsId: env.RELEASE_CREDENTIALS_ID, variable: 'GH_TOKEN')]) {
+                            sh '''
+                                set -euo pipefail
+                                remote_url="$(git remote get-url origin)"
+                                case "$remote_url" in
+                                  https://github.com/*) repository="${remote_url#https://github.com/}" ;;
+                                  http://github.com/*) repository="${remote_url#http://github.com/}" ;;
+                                  git@github.com:*) repository="${remote_url#git@github.com:}" ;;
+                                  ssh://git@github.com/*) repository="${remote_url#ssh://git@github.com/}" ;;
+                                  *) echo "Jenkins release publisher requires a GitHub checkout URL" >&2; exit 1 ;;
+                                esac
+                                repository="${repository%.git}"
+                                tag="${TAG_NAME:-}"
+                                [ -n "$tag" ] || { echo "Jenkins tag name is missing" >&2; exit 1; }
+                                notes="$(git log -n 20 --pretty=format:'- %s (%h)' "$tag")"
+                                api="https://api.github.com/repos/$repository/releases"
+                                release_id="$(curl -fsS -X POST "$api" \
+                                  -H "Authorization: Bearer $GH_TOKEN" \
+                                  -H 'Accept: application/vnd.github+json' \
+                                  -H 'X-GitHub-Api-Version: 2022-11-28' \
+                                  -H 'Content-Type: application/json' \
+                                  --data "$(jq -n --arg tag "$tag" --arg notes "$notes" '{tag_name:$tag,name:$tag,body:$notes,draft:false,prerelease:false}')" \
+                                  | jq -er '.id')"
+                                for asset in binaries/*; do
+                                    name="$(basename "$asset")"
+                                    curl -fsS -X POST \
+                                      -H "Authorization: Bearer $GH_TOKEN" \
+                                      -H 'Accept: application/vnd.github+json' \
+                                      -H 'X-GitHub-Api-Version: 2022-11-28' \
+                                      -H 'Content-Type: application/octet-stream' \
+                                      --data-binary "@$asset" \
+                                      "https://uploads.github.com/repos/$repository/releases/$release_id/assets?name=$name" >/dev/null
+                                done
+                            '''
+                        }
                         archiveArtifacts artifacts: "binaries/${PROJECT_NAME}-bom.json,binaries/sha256.txt,binaries/sha512.txt", fingerprint: true
                     }
                 }

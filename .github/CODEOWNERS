@@ -1,0 +1,8 @@
+* @casjay
+/.github/ @casjay
+/docker/ @casjay
+/Cargo.toml @casjay
+/Cargo.lock @casjay
+/src/config/ @casjay
+/src/platform/ @casjay
+/src/server/ @casjay

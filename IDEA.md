@@ -21,6 +21,10 @@ internal_org: casapps
 - GUI: no
 - TUI: yes, for an interactive foreground launch
 - CLI: yes, for server control, automation, and plain output
+- The TUI Settings screen cycles the persisted `theme` preference through
+  `dark`, `light`, and `auto`. Auto reads the freedesktop settings portal on
+  Linux/BSD, the user theme registry setting on Windows, or the system
+  appearance preference on macOS; it falls back to dark when unavailable.
 
 **Protocol server declaration:** cashttpd is a foreground HTTP protocol
 server. It implements HTTP/1.1 (RFC 9110, RFC 9111, and RFC 9112), HTTP/2
@@ -48,6 +52,12 @@ TLS uses RFC 8446. It does not define a proprietary wire protocol.
   not supported.
 - **Scripts:** Dispatch CGI and configured file extensions through interpreters
   available to the running process.
+- **Server-Side Includes:** Process `.shtml` files by default with
+  `#include virtual=` / `#include file=`, `#echo var=`, `#set var= value=`,
+  and `#if` / `#elif` / `#else` / `#endif`. Includes must stay inside the
+  configured project root and nesting is limited to 16. `#exec` directives
+  are unsupported. `ssi_extensions: []` disables SSI; a non-empty list adds
+  extensions to the built-in `.shtml` extension.
 - **TLS:** Resolve configured certificates, request ACME certificates when
   configured, and use a generated self-signed certificate as the local
   development fallback.
