@@ -88,8 +88,8 @@ appearance preference on macOS; it falls back to dark when unavailable.
 truthy/falsey values in `AI.md` PART 7. The corresponding config keys are
 `theme`, `output.color`, and `output.emoji`. `NO_COLOR` disables color and
 emoji regardless of config or `--color`. HTTP access and error logs are
-configured independently with `logging.protocol.http.access` and
-`logging.protocol.http.error`. Each stream accepts a safe basename in `file`,
+configured independently with `log.protocol.http.access` and
+`log.protocol.http.error`. Each stream accepts a safe basename in `file`,
 a record format in `type`, and independent `rotate` / `keep` policies. Access
 types are `combined`, `common`, `nginx`, or `json`; error types are `standard`
 or `json`. The default files are derived from the served project directory
