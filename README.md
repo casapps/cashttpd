@@ -87,9 +87,14 @@ appearance preference on macOS; it falls back to dark when unavailable.
 `CASHTTPD_OUTPUT_COLOR` and `CASHTTPD_OUTPUT_EMOJI` accept the shared
 truthy/falsey values in `AI.md` PART 7. The corresponding config keys are
 `theme`, `output.color`, and `output.emoji`. `NO_COLOR` disables color and
-emoji regardless of config or `--color`. Access and error logs accept
-`logging.access.format` / `logging.error.format` values `combined` or
-`standard` for text, or `json`. An unknown-length streamed proxy response is
+emoji regardless of config or `--color`. HTTP access and error logs are
+configured independently with `logging.protocol.http.access` and
+`logging.protocol.http.error`. Each stream accepts a safe basename in `file`,
+a record format in `type`, and independent `rotate` / `keep` policies. Access
+types are `combined`, `common`, `nginx`, or `json`; error types are `standard`
+or `json`. The default files are derived from the served project directory
+and use `combined` access and `standard` error records. An unknown-length
+streamed proxy response is
 passed through uncompressed and marked with
 `X-Cashttpd-Compression: skipped-unknown-length`. See `cashttpd serve --help`
 for the available server options. `daemon.shutdown_timeout` controls how many
