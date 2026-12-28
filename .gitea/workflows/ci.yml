@@ -106,9 +106,17 @@ jobs:
           set -euo pipefail
           project_name="${GITHUB_REPOSITORY##*/}"
           binary="target/x86_64-unknown-linux-musl/release/$project_name"
-          ldd_output="$(ldd "$binary" 2>&1 || true)"
-          printf '%s\n' "$ldd_output"
-          printf '%s\n' "$ldd_output" | grep -Eiq 'not a dynamic executable|statically linked|linux-vdso'
+          dynamic_output="$(readelf -d "$binary" 2>&1)"
+          printf '%s\n' "$dynamic_output"
+          if printf '%s\n' "$dynamic_output" | grep -q '(NEEDED)'; then
+            echo "Unexpected dynamic dependency in $binary" >&2
+            exit 1
+          fi
+          program_headers="$(readelf -l "$binary")"
+          if printf '%s\n' "$program_headers" | grep -q 'INTERP'; then
+            echo "Unexpected ELF interpreter in $binary" >&2
+            exit 1
+          fi
           file "$binary" | grep -qE 'static-pie linked|statically linked'
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
