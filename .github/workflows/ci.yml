@@ -72,15 +72,26 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
       - name: License compliance and attribution
         run: |
+          set -euo pipefail
           PROJECT_NAME="${GITHUB_REPOSITORY##*/}"
           PROJECT_IMAGE="casjaysdev/rust:latest"
+          PROJECT_TMP_DIR="${RUNNER_TEMP:?}/casapps/$PROJECT_NAME"
+          mkdir -p "$PROJECT_TMP_DIR/runs"
+          LICENSE_CHECK_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/license-check-XXXXXX")"
+          trap 'rm -r -- "$LICENSE_CHECK_DIR"' EXIT INT TERM
           docker run --rm --no-healthcheck \
             --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
             --memory=8g --cpus=4 --cpu-shares=1024 \
             --entrypoint sh \
             -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
-            -c 'cargo deny check licenses advisories bans sources && cargo about generate about.hbs > LICENSE.generated.md'
-          sed -n '/<!-- GENERATED:/,$p' LICENSE.md > LICENSE.committed-generated.md
+            -c 'cargo deny check licenses advisories bans sources'
+          docker run --rm --no-healthcheck \
+            --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+            --memory=8g --cpus=4 --cpu-shares=1024 \
+            --entrypoint sh \
+            -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
+            -c 'cargo about generate --all-features about.hbs' > "$LICENSE_CHECK_DIR/LICENSE.generated.md"
+          sed -n '/<!-- GENERATED:/,$p' LICENSE.md > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md"
           # Some upstream crates (e.g. mime_guess) ship an embedded LICENSE
           # file with CRLF line endings, which cargo-about copies verbatim;
           # `.gitattributes`' `* text=auto` normalizes CRLF to LF on commit,
@@ -90,7 +101,7 @@ jobs:
           normalize_license() {
             tr -d '\r' | awk '{ sub(/[[:space:]]+$/, ""); lines[NR] = $0 } END { while (NR > 0 && lines[NR] == "") NR--; for (i = 1; i <= NR; i++) print lines[i] }'
           }
-          diff <(normalize_license < LICENSE.committed-generated.md) <(normalize_license < LICENSE.generated.md)
+          diff <(normalize_license < "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md") <(normalize_license < "$LICENSE_CHECK_DIR/LICENSE.generated.md")
 
   build:
     needs: [lint, test]
@@ -160,21 +171,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
-      - name: Verify all third-party actions are pinned to a 40-char SHA
-        run: |
-          set -eo pipefail
-          # `@(v?[0-9]|main|master)` also matches a real 40-char SHA that
-          # happens to start with a decimal digit (e.g. `@76071ef0...`),
-          # producing false positives — confirmed via a real CI run.
-          # Extract each `uses:` ref and reject only refs that are NOT a
-          # full 40-char hex SHA.
-          bad=$(grep -RhnoE '^\s*uses:\s*[^@]+@[^[:space:]]+' .github/ .gitea/ .forgejo/ 2>/dev/null \
-                | grep -vE '@[0-9a-fA-F]{40}$' || true)
-          if [[ -n "$bad" ]]; then
-            echo "::error::Unpinned actions found (must be 40-char SHAs):"
-            echo "$bad"
-            exit 1
-          fi
+      - name: Verify action SHAs and container image digests
+        run: python3 scripts/check-workflow-pins.py
 
   vuln-scan:
     needs: detect

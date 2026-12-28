@@ -60,7 +60,7 @@ services:
         wait "$$server_pid"
 
   curl-test:
-    image: curlimages/curl:latest
+    image: curlimages/curl@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
     depends_on:
       cashttpd-test:
         condition: service_healthy
@@ -89,7 +89,7 @@ services:
         | grep -F '"enabled":false'
 
   tls-test:
-    image: alpine:latest
+    image: alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
     depends_on:
       cashttpd-tls-test:
         condition: service_healthy
@@ -112,6 +112,12 @@ services:
 
   completion-test:
     image: cashttpd-interop:local
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      args:
+        PROJECT_ORG: casapps
+        PROJECT_NAME: cashttpd
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |

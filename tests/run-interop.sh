@@ -72,7 +72,7 @@ binary_path="${task_tmp_real}/cashttpd"
 __compose cp cashttpd-test:/usr/local/bin/cashttpd "$binary_path"
 docker run --rm --pull=missing \
   --volume "${binary_path}:/usr/local/bin/cashttpd:ro" \
-  mcr.microsoft.com/powershell:latest pwsh -NoLogo -NoProfile -Command '
+  mcr.microsoft.com/powershell@sha256:810c4f1e0c9d23022c3ec18c50a6205ee4b60766f1739d329b2948df1fd7d5b0 pwsh -NoLogo -NoProfile -Command '
     $ErrorActionPreference = "Stop"
     $script = & cashttpd --shell completions powershell
     Invoke-Expression ($script -join "`n")

@@ -1350,9 +1350,11 @@ mod tests {
         let lines = diagnostics_lines(&snapshot).join("\n");
         assert!(lines.contains("Total requests: 2"));
         assert!(lines.contains("static file: 1"));
-        assert!(lines.contains("/missing.css: 1"));
-        assert!(lines.contains("some stderr output"));
-        assert!(lines.contains("referred from /index.html"));
+        assert!(lines.contains("/*: 1"));
+        assert!(lines.contains("[redacted]"));
+        assert!(!lines.contains("/missing.css"));
+        assert!(!lines.contains("some stderr output"));
+        assert!(!lines.contains("/index.html"));
 
         let mut app = App::new(crate::config::ThemePreference::Dark);
         let payload = serde_json::to_string(&snapshot).unwrap();

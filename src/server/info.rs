@@ -7,9 +7,8 @@
 //! `Logger` remains the durable per-request record and is never replaced by
 //! anything in this module.
 //!
-//! Trust boundary: only aggregate counts, paths, and request metadata are
-//! ever recorded — never request bodies, header values, cookies,
-//! credentials, `.htpasswd` hashes, or TLS private key material.
+//! Trust boundary: bounded request data is retained only in process memory;
+//! diagnostic snapshots redact paths, targets, headers, and free-form causes.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -17,6 +16,17 @@ use std::sync::atomic::{AtomicI32, AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::ServeOptions;
+
+pub fn safe_method(method: &str) -> &str {
+    if matches!(
+        method,
+        "GET" | "HEAD" | "POST" | "PUT" | "DELETE" | "PATCH" | "OPTIONS"
+    ) {
+        method
+    } else {
+        "-"
+    }
+}
 
 /// Which pipeline stage ultimately produced a response — IDEA.md's exact
 /// handler-type breakdown list ("static file, directory listing,
@@ -85,38 +95,25 @@ impl IssueKind {
 }
 
 /// Full request context for one occurrence of a grouped issue (IDEA.md
-/// "Tracing / correlation" — "every entry also carries its own request
-/// context: timestamp, method, requested path, resolved filesystem path
-/// (or upstream target for proxied requests), and response status").
+/// "Tracing / correlation" — request-derived details stay internal and are
+/// redacted from diagnostics snapshots.
 #[derive(Debug, Clone)]
 pub struct Occurrence {
     pub unix_secs: u64,
     pub method: String,
-    pub path: String,
-    pub target: String,
     pub status: u16,
-    pub referer: Option<String>,
 }
 
 /// One grouped issue entry (IDEA.md "Grouping and lifecycle" — "repeated
 /// occurrences of the same underlying issue (same path, same cause) are
 /// grouped into a single entry with an occurrence count and a last-seen
 /// timestamp"). Bounded occurrence list — only the most recent occurrences
-/// are retained for click-through detail; `count` keeps the true total.
+/// are retained for internal grouping; snapshots redact request-derived data.
 struct IssueGroup {
     kind: IssueKind,
-    cause: String,
     count: u64,
     last_seen: u64,
     occurrences: Vec<Occurrence>,
-}
-
-impl IssueGroup {
-    /// A short one-line summary for the collapsed `<summary>` — the full
-    /// sanitized cause is shown in the expanded `<pre>` detail instead.
-    fn cause_summary(&self) -> String {
-        self.cause.lines().next().unwrap_or("").to_string()
-    }
 }
 
 const MAX_ISSUE_GROUPS: usize = 200;
@@ -164,7 +161,6 @@ impl IssueList {
             key,
             IssueGroup {
                 kind,
-                cause: cause.to_string(),
                 count: 1,
                 last_seen: occ.unix_secs,
                 occurrences: vec![occ],
@@ -468,17 +464,14 @@ impl Stats {
         path: &str,
         cause: &str,
         method: &str,
-        target: &str,
+        _target: &str,
         status: u16,
-        referer: Option<String>,
+        _referer: Option<String>,
     ) {
         let occ = Occurrence {
             unix_secs: now_secs(),
             method: method.to_string(),
-            path: path.to_string(),
-            target: target.to_string(),
             status,
-            referer,
         };
         if let Ok(mut issues) = self.issues.lock() {
             issues.record(kind, path, cause, occ);
@@ -585,15 +578,16 @@ impl Stats {
             .by_method
             .lock()
             .map(|counts| {
-                let mut values: Vec<_> = counts
-                    .iter()
-                    .map(|(label, count)| CountSnapshot {
-                        label: label.clone(),
-                        count: *count,
-                    })
-                    .collect();
-                values.sort_by(|a, b| a.label.cmp(&b.label));
-                values
+                let mut normalized = std::collections::BTreeMap::new();
+                for (label, count) in counts.iter() {
+                    *normalized
+                        .entry(safe_method(label).to_string())
+                        .or_insert(0) += count;
+                }
+                normalized
+                    .into_iter()
+                    .map(|(label, count)| CountSnapshot { label, count })
+                    .collect()
             })
             .unwrap_or_default();
         let by_status = self
@@ -655,22 +649,38 @@ impl Stats {
             .top_paths
             .lock()
             .map(|paths| {
-                paths
-                    .top(10)
-                    .into_iter()
-                    .map(|(path, count)| PathCountSnapshot { path, count })
-                    .collect()
+                let count = paths
+                    .top(MAX_TRACKED_PATHS)
+                    .iter()
+                    .map(|(_, count)| count)
+                    .sum();
+                if count == 0 {
+                    Vec::new()
+                } else {
+                    vec![PathCountSnapshot {
+                        path: "/*".to_string(),
+                        count,
+                    }]
+                }
             })
             .unwrap_or_default();
         let error_paths = self
             .top_error_paths
             .lock()
             .map(|paths| {
-                paths
-                    .top(10)
-                    .into_iter()
-                    .map(|(path, count)| PathCountSnapshot { path, count })
-                    .collect()
+                let count = paths
+                    .top(MAX_TRACKED_PATHS)
+                    .iter()
+                    .map(|(_, count)| count)
+                    .sum();
+                if count == 0 {
+                    Vec::new()
+                } else {
+                    vec![PathCountSnapshot {
+                        path: "/*".to_string(),
+                        count,
+                    }]
+                }
             })
             .unwrap_or_default();
         let issues = self
@@ -682,9 +692,9 @@ impl Stats {
                     .iter()
                     .map(|((_, path, _), group)| IssueSnapshot {
                         kind: group.kind.label().to_string(),
-                        path: path.clone(),
-                        cause_summary: group.cause_summary(),
-                        cause: group.cause.clone(),
+                        path: if path.starts_with('/') { "/*" } else { "-" }.to_string(),
+                        cause_summary: "[redacted]".to_string(),
+                        cause: "[redacted]".to_string(),
                         count: group.count,
                         last_seen: group.last_seen,
                         occurrences: group
@@ -693,11 +703,24 @@ impl Stats {
                             .rev()
                             .map(|occurrence| OccurrenceSnapshot {
                                 unix_secs: occurrence.unix_secs,
-                                method: occurrence.method.clone(),
-                                path: occurrence.path.clone(),
-                                target: occurrence.target.clone(),
+                                method: if matches!(
+                                    occurrence.method.as_str(),
+                                    "GET"
+                                        | "HEAD"
+                                        | "POST"
+                                        | "PUT"
+                                        | "DELETE"
+                                        | "PATCH"
+                                        | "OPTIONS"
+                                ) {
+                                    occurrence.method.clone()
+                                } else {
+                                    "-".to_string()
+                                },
+                                path: "/*".to_string(),
+                                target: "[redacted]".to_string(),
                                 status: occurrence.status,
-                                referer: occurrence.referer.clone(),
+                                referer: None,
                             })
                             .collect(),
                     })
@@ -706,12 +729,12 @@ impl Stats {
                 values
             })
             .unwrap_or_default();
-        let proxy = proxy_target.map(|target| {
+        let proxy = proxy_target.map(|_| {
             let pid = self.proxy_child_pid.load(Ordering::SeqCst);
             ProxySnapshot {
-                kind: target.kind.clone(),
-                upstream: target.upstream.clone(),
-                path_prefix: target.path_prefix.clone(),
+                kind: "configured".to_string(),
+                upstream: "[redacted]".to_string(),
+                path_prefix: "[redacted]".to_string(),
                 child_pid: (pid > 0).then_some(pid as u32),
             }
         });
@@ -720,10 +743,10 @@ impl Stats {
         DiagnosticsSnapshot {
             started_at: rfc3339_timestamp(self.start_wall_secs),
             uptime_seconds,
-            listen: opts.listen.clone(),
+            listen: "[redacted]".to_string(),
             port: opts.port,
             tls_enabled: opts.tls_enabled,
-            base_dir: opts.base_dir.display().to_string(),
+            base_dir: "[redacted]".to_string(),
             sandboxing_posture: self.sandboxing_posture.to_string(),
             proxy,
             total_requests: self.total_requests.load(Ordering::Relaxed),
@@ -765,9 +788,11 @@ mod tests {
             mime_types: Default::default(),
             script_handlers: Default::default(),
             proxy: Default::default(),
+            logging_access_file: "access.log".to_string(),
             logging_access_format: "combined".to_string(),
             logging_access_rotate: "weekly,50MB".to_string(),
             logging_access_keep: "none".to_string(),
+            logging_error_file: "error.log".to_string(),
             logging_error_format: "standard".to_string(),
             logging_error_rotate: "weekly,50MB".to_string(),
             logging_error_keep: "none".to_string(),
@@ -898,7 +923,7 @@ mod tests {
         let opts = test_opts();
         let snapshot = stats.snapshot(&opts, None);
         assert_eq!(snapshot.total_requests, 0);
-        assert_eq!(snapshot.listen, "127.0.0.1");
+        assert_eq!(snapshot.listen, "[redacted]");
         assert!(snapshot.handlers.is_empty());
         assert!(snapshot.hot_paths.is_empty());
         assert!(snapshot.issues.is_empty());
@@ -947,33 +972,42 @@ mod tests {
                 .iter()
                 .any(|handler| { handler.handler == "static file" && handler.count == 1 })
         );
-        assert!(
-            snapshot
-                .hot_paths
-                .iter()
-                .any(|path| path.path == "/index.html")
-        );
-        assert!(
-            snapshot
-                .error_paths
-                .iter()
-                .any(|path| path.path == "/missing.css")
-        );
+        assert!(snapshot.hot_paths.iter().any(|path| path.path == "/*"));
+        assert!(snapshot.error_paths.iter().any(|path| path.path == "/*"));
         let issue = snapshot
             .issues
             .iter()
-            .find(|issue| issue.path == "/cgi-bin/broken.pl")
+            .find(|issue| issue.kind == "script/CGI failure")
             .unwrap();
         assert_eq!(issue.count, 1);
-        assert!(issue.cause.contains("some stderr output"));
+        assert_eq!(issue.path, "/*");
+        assert_eq!(issue.cause, "[redacted]");
+        assert_eq!(issue.cause_summary, "[redacted]");
         let occurrence = issue.occurrences.first().unwrap();
         assert_eq!(occurrence.method, "GET");
-        assert_eq!(occurrence.path, "/cgi-bin/broken.pl");
-        assert_eq!(occurrence.target, "/base/cgi-bin/broken.pl");
+        assert_eq!(occurrence.path, "/*");
+        assert_eq!(occurrence.target, "[redacted]");
         assert_eq!(occurrence.status, 500);
-        assert_eq!(occurrence.referer.as_deref(), Some("/index.html"));
-        assert_eq!(snapshot.proxy.unwrap().child_pid, Some(1234));
+        assert_eq!(occurrence.referer, None);
+        let proxy = snapshot.proxy.unwrap();
+        assert_eq!(proxy.child_pid, Some(1234));
+        assert_eq!(proxy.kind, "configured");
+        assert_eq!(proxy.upstream, "[redacted]");
+        assert_eq!(proxy.path_prefix, "[redacted]");
+        assert_eq!(snapshot.base_dir, "[redacted]");
+        assert_eq!(snapshot.listen, "[redacted]");
         assert_eq!(snapshot.issues.len(), 2);
+    }
+
+    #[test]
+    fn snapshot_redacts_nonstandard_request_methods() {
+        let stats = Stats::new("test posture");
+        let opts = test_opts();
+        stats.record_totals("X-Secret-Token", "/private/person@example.test", 400, 0, 0);
+        let snapshot = stats.snapshot(&opts, None);
+        assert_eq!(snapshot.by_method.len(), 1);
+        assert_eq!(snapshot.by_method[0].label, "-");
+        assert_eq!(snapshot.by_method[0].count, 1);
     }
 
     #[test]

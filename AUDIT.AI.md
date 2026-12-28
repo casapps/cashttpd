@@ -21,13 +21,13 @@ Started: 2026-12-27
 
 ## Pass 5: Spec Compliance
 
-- [x] Finish the AI.md requirement walk and verify requirements against the current code, docs, workflows, and nested instructions. The action-SHA versus Docker-digest policy ambiguity is recorded in the external template tracker.
+- [x] Finish the AI.md requirement walk and verify requirements against the current code, docs, workflows, and nested instructions. Current AI.md template issues found during the walk are recorded in the external template tracker.
 
 ## Pass 6: Code Flow Trace
 
 - [x] Trace environment, config, CLI, request, and sidecar inputs through current handlers, including visibility and error handling.
 
-## Completed in this audit (pending primary gates and commit)
+## Completed in this audit
 
 - Source module directories were renamed to the singular paths required by AI.md, with imports and references updated.
 - README and IDEA now describe Server-Side Includes; the README license badge and Makefile target list match AI.md.
@@ -36,3 +36,15 @@ Started: 2026-12-27
 - Added the required `.claude/memory/MEMORY.md` project memory index.
 - Localized SSI dates and the shared human-readable formatting helpers.
 - Fixed the Clippy findings in current source and removed unused date helpers.
+- Moved generated license-check output to project-scoped temporary directories, enabled all-features attribution generation, and aligned provider jobs with the normalized license-content comparison.
+- Updated the AWS-LC TLS setup to install the provider once at startup and use its default key-exchange ordering; removed the obsolete `prefer-post-quantum` feature.
+- Updated the Rust terminal dependency stack and refreshed the lockfile and generated third-party license attributions.
+
+## Final verification
+
+- `cargo fmt --all --check` and workspace Clippy pass in the Rust toolchain container.
+- `make test` passes all 242 tests, the coverage threshold, HTTP/TLS interop, and shell-completion checks.
+- `make release` passes Linux, Windows, and macOS artifacts for x86_64 and ARM64, including static-link checks. Both checksum manifests validate all six binaries and `version.txt`.
+- `cargo audit`, `cargo deny`, and `cargo doc --workspace --no-deps` pass. `cargo deny` reports non-fatal duplicate-version and unmatched-allowlist warnings.
+- The default dependency tree contains no `ring`; the workflow-pin checker, YAML parsing, targeted `act` job listing, and `act` license-compliance job pass.
+- The generated license block matches after normalizing upstream CRLF, trailing whitespace, and trailing blank lines; each provider's license-check shell block passes syntax validation.

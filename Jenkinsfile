@@ -9,8 +9,9 @@ pipeline {
     environment {
         RUST_IMAGE = 'casjaysdev/rust:latest'
         PROJECT_NAME = "${env.JOB_NAME.tokenize('/').last()}"
-        RELEASE_CREDENTIALS_ID = 'github-release-token'
-        PACKAGE_CREDENTIALS_ID = 'github-token'
+        JENKINS_RELEASE_CREDENTIAL_ID = 'github-release-token'
+        JENKINS_PACKAGE_CREDENTIAL_ID = 'github-package-token'
+        JENKINS_EXTERNAL_REGISTRY_CREDENTIAL_ID = 'dockerhub-token'
     }
 
     stages {
@@ -65,26 +66,27 @@ pipeline {
                         docker { image "${RUST_IMAGE}"; reuseNode true }
                     }
                     steps {
-                        sh 'cargo deny check licenses advisories bans sources'
                         // `cargo-about` is part of casjaysdev/rust:latest
                         // (verified directly against the image:
-                        // /usr/local/bin/cargo-about is present), so this runs
-                        // straight against the maintained toolchain image - no
-                        // local extension image needed (AI.md "Toolchain
-                        // Image": never create docker/Dockerfile.build for
-                        // Rust). This stage already runs in that toolchain image.
-                        sh 'cargo about generate about.hbs > LICENSE.generated.md'
-                        sh "sed -n '/<!-- GENERATED:/,\$p' LICENSE.md > LICENSE.committed-generated.md"
-                        // Some upstream crates (e.g. mime_guess) ship an embedded
-                        // LICENSE file with CRLF line endings, which cargo-about
-                        // copies verbatim, while `.gitattributes`' `* text=auto`
-                        // normalizes them to LF on commit. Strip \r from both sides
-                        // (via temp files, not process substitution — Jenkins' `sh`
-                        // step runs `/bin/sh`, not bash) so normalization isn't
-                        // reported as drift.
-                        sh 'tr -d "\\r" < LICENSE.committed-generated.md > LICENSE.committed-generated.lf.md'
-                        sh 'tr -d "\\r" < LICENSE.generated.md > LICENSE.generated.lf.md'
-                        sh 'diff LICENSE.committed-generated.lf.md LICENSE.generated.lf.md'
+                        // /usr/local/bin/cargo-about is present). Keep generated
+                        // files under project temp, not in the checkout; Jenkins
+                        // `sh` uses `/bin/sh`, so compare temporary files.
+                        sh '''
+                            set -eu
+                            PROJECT_TMP_DIR="/tmp/casapps/${PROJECT_NAME}"
+                            mkdir -p "$PROJECT_TMP_DIR/runs"
+                            LICENSE_CHECK_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/license-check-XXXXXX")"
+                            trap 'rm -r -- "$LICENSE_CHECK_DIR"' EXIT INT TERM
+                            cargo deny check licenses advisories bans sources
+                            cargo about generate --all-features about.hbs > "$LICENSE_CHECK_DIR/LICENSE.generated.md"
+                            sed -n '/<!-- GENERATED:/,$p' LICENSE.md > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md"
+                            normalize_license() {
+                                tr -d '\r' | awk '{ sub(/[[:space:]]+$/, ""); lines[NR] = $0 } END { while (NR > 0 && lines[NR] == "") NR--; for (i = 1; i <= NR; i++) print lines[i] }'
+                            }
+                            normalize_license < "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md" > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md"
+                            normalize_license < "$LICENSE_CHECK_DIR/LICENSE.generated.md" > "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md"
+                            diff "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md" "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md"
+                        '''
                     }
                 }
             }
@@ -95,7 +97,7 @@ pipeline {
                 stage('Secret Scan') {
                     steps {
                         script {
-                            docker.image('trufflesecurity/trufflehog:latest').inside('--entrypoint=""') {
+                            docker.image('trufflesecurity/trufflehog@sha256:690ced359cf0dbb746e191ec3e418e0624aeb7af919944128137ce5220e0bdbf').inside('--entrypoint=""') {
                                 sh '''
                                     set -eu
                                     if [ -n "${GIT_PREVIOUS_COMMIT:-}" ]; then
@@ -109,21 +111,12 @@ pipeline {
                     }
                 }
                 stage('Workflow Policy') {
+                    agent {
+                        docker { image 'docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c'; reuseNode true }
+                    }
                     steps {
-                        // `@(v?[0-9]|main|master)` also matches a real 40-char SHA
-                        // that happens to start with a decimal digit, producing
-                        // false positives — confirmed via a real CI run. Extract
-                        // each `uses:` ref and reject only refs that are NOT a
-                        // full 40-char hex SHA.
-                        sh '''
-                            set -eo pipefail
-                            bad=$(grep -RhnoE '^\\s*uses:\\s*[^@]+@[^[:space:]]+' .github/ .gitea/ .forgejo/ 2>/dev/null | grep -vE '@[0-9a-fA-F]{40}$' || true)
-                            if [ -n "$bad" ]; then
-                              echo "Unpinned actions found (must be 40-char SHAs):"
-                              echo "$bad"
-                              exit 1
-                            fi
-                        '''
+                        sh 'apk add --no-cache python3'
+                        sh 'python3 scripts/check-workflow-pins.py'
                     }
                 }
                 stage('Vuln Scan') {
@@ -155,7 +148,7 @@ pipeline {
                                 --build-arg "BUILD_EPOCH=${BUILD_EPOCH}" .
                         '''
                         script {
-                            docker.image('aquasec/trivy:0.70.0').inside('--entrypoint="" -v /var/run/docker.sock:/var/run/docker.sock') {
+                            docker.image('aquasec/trivy@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e').inside('--entrypoint="" -v /var/run/docker.sock:/var/run/docker.sock') {
                                 sh 'trivy image --severity CRITICAL,HIGH --exit-code 1 ${PROJECT_NAME}-scan:${BUILD_NUMBER}'
                             }
                         }
@@ -174,7 +167,7 @@ pipeline {
             steps {
                 script {
                     def runPublish = {
-                        withCredentials([string(credentialsId: env.PACKAGE_CREDENTIALS_ID, variable: 'REGISTRY_TOKEN')]) {
+                        withCredentials([string(credentialsId: env.JENKINS_PACKAGE_CREDENTIAL_ID, variable: 'REGISTRY_TOKEN')]) {
                     sh '''
                         set -eu
                         url="${GIT_URL%.git}"
@@ -281,7 +274,7 @@ pipeline {
                         }
                     }
                     if (env.DOCKER_USERNAME?.trim()) {
-                        withCredentials([string(credentialsId: 'DOCKER_TOKEN', variable: 'DOCKER_TOKEN')]) {
+                        withCredentials([string(credentialsId: env.JENKINS_EXTERNAL_REGISTRY_CREDENTIAL_ID, variable: 'DOCKER_TOKEN')]) {
                             runPublish()
                         }
                     } else {
@@ -396,8 +389,8 @@ pipeline {
                         // /usr/local/bin/cargo-cyclonedx is present) - no local
                         // extension image needed (AI.md "Toolchain Image":
                         // never create docker/Dockerfile.build for Rust). Same
-                        sh 'cargo cyclonedx --format json'
-                        sh 'cp bom.json "binaries/${PROJECT_NAME}-bom.json"'
+                        sh 'cargo cyclonedx --format json --override-filename bom.cdx'
+                        sh 'cp bom.cdx.json "binaries/${PROJECT_NAME}-bom.json"'
                         // Two aggregate checksum files covering every published
                         // artifact (AI.md PART 2 "Binary Model" / PART 5 "Release
                         // Artifacts") — never per-artifact sidecar files.
@@ -407,7 +400,7 @@ pipeline {
                             sha256sum * > sha256.txt
                             sha512sum * > sha512.txt
                         '''
-                        withCredentials([string(credentialsId: env.RELEASE_CREDENTIALS_ID, variable: 'GH_TOKEN')]) {
+                        withCredentials([string(credentialsId: env.JENKINS_RELEASE_CREDENTIAL_ID, variable: 'GH_TOKEN')]) {
                             sh '''
                                 set -euo pipefail
                                 remote_url="$(git remote get-url origin)"

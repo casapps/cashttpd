@@ -28,6 +28,12 @@ use std::time::Duration;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
+/// Returns AWS-LC's default key-exchange list, which prefers its hybrid group
+/// and retains classical groups for clients that do not offer ML-KEM.
+fn aws_lc_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::aws_lc_rs::default_provider()
+}
+
 /// The two `rustls::ServerConfig` values one certificate resolution produces,
 /// differing only in their ALPN protocol list (IDEA.md "Protocol version
 /// negotiation"). Both are built from a single resolution pass so a startup
@@ -62,7 +68,7 @@ pub fn build_server_config(
     let dir = cert_dir(base_dir);
     let (chain, key) = resolve_certificate(fqdn, listen, &dir, &log_warning)?;
 
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let provider = Arc::new(aws_lc_provider());
     let mut tcp = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
         .with_safe_default_protocol_versions()
         .map_err(|err| {
@@ -911,18 +917,16 @@ mod acme {
 
         let root_store =
             rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .map_err(|err| {
-            io::Error::other(crate::common::i18n::message(
-                "server.tls.protocol_versions_invalid",
-                &[("error", &err.to_string())],
-            ))
-        })?
-        .with_root_certificates(root_store)
-        .with_no_client_auth();
+        let config = rustls::ClientConfig::builder_with_provider(Arc::new(aws_lc_provider()))
+            .with_safe_default_protocol_versions()
+            .map_err(|err| {
+                io::Error::other(crate::common::i18n::message(
+                    "server.tls.protocol_versions_invalid",
+                    &[("error", &err.to_string())],
+                ))
+            })?
+            .with_root_certificates(root_store)
+            .with_no_client_auth();
         let server_name = host.to_string().try_into().map_err(|_| {
             io::Error::other(crate::common::i18n::text(
                 "server.tls.acme.server_name_invalid",
@@ -1025,6 +1029,73 @@ mod acme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn negotiated_group(classical_only: bool) -> rustls::NamedGroup {
+        use rustls::pki_types::PrivatePkcs8KeyDer;
+
+        let generated = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+        let certificate = generated.cert.der().clone();
+        let private_key =
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(generated.key_pair.serialize_der()));
+        let server_config =
+            rustls::ServerConfig::builder_with_provider(Arc::new(aws_lc_provider()))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(vec![certificate.clone()], private_key)
+                .unwrap();
+
+        let mut provider = aws_lc_provider();
+        if classical_only {
+            provider.kx_groups = vec![rustls::crypto::aws_lc_rs::kx_group::X25519];
+        }
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(certificate).unwrap();
+        let client_config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut connection = rustls::ServerConnection::new(Arc::new(server_config)).unwrap();
+            while connection.is_handshaking() {
+                connection.complete_io(&mut stream).unwrap();
+            }
+            connection.negotiated_key_exchange_group().unwrap().name()
+        });
+
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let server_name = "localhost".to_string().try_into().unwrap();
+        let mut connection =
+            rustls::ClientConnection::new(Arc::new(client_config), server_name).unwrap();
+        while connection.is_handshaking() {
+            connection.complete_io(&mut stream).unwrap();
+        }
+        let client_group = connection.negotiated_key_exchange_group().unwrap().name();
+        assert_eq!(server.join().unwrap(), client_group);
+        client_group
+    }
+
+    #[test]
+    fn listener_negotiates_hybrid_and_accepts_classical_fallback() {
+        let provider = aws_lc_provider();
+        assert_eq!(
+            provider.kx_groups[0].name(),
+            rustls::NamedGroup::X25519MLKEM768
+        );
+        assert_eq!(negotiated_group(false), rustls::NamedGroup::X25519MLKEM768);
+        assert_eq!(negotiated_group(true), rustls::NamedGroup::X25519);
+    }
 
     #[test]
     fn is_public_addr_rejects_loopback_and_private() {

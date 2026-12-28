@@ -70,6 +70,14 @@ fn cli() -> Command {
                 .action(ArgAction::SetTrue),
         )
         .arg(
+            Arg::new("config")
+                .long("config")
+                .value_name(crate::common::i18n::text("cli.value.config_file"))
+                .value_hint(ValueHint::FilePath)
+                .value_parser(clap::value_parser!(std::path::PathBuf))
+                .global(true),
+        )
+        .arg(
             Arg::new("licenses")
                 .long("licenses")
                 .alias("credits")
@@ -140,13 +148,6 @@ fn cli() -> Command {
                         .long("log")
                         .value_name(crate::common::i18n::text("cli.value.directory"))
                         .value_hint(ValueHint::DirPath)
-                        .value_parser(clap::value_parser!(std::path::PathBuf)),
-                )
-                .arg(
-                    Arg::new("config")
-                        .long("config")
-                        .value_name(crate::common::i18n::text("cli.value.config_file"))
-                        .value_hint(ValueHint::FilePath)
                         .value_parser(clap::value_parser!(std::path::PathBuf)),
                 )
                 .arg(color_arg())
@@ -822,6 +823,45 @@ mod tests {
     fn config_test_flag_reports_success_when_no_config_files_exist() {
         assert_eq!(run_with_args(&args(&["--config-test"])), 0);
         assert_eq!(run_with_args(&args(&["-t"])), 0);
+    }
+
+    #[test]
+    fn unsupported_shell_completion_and_init_follow_their_exit_contracts() {
+        for shell in ["sh", "dash", "ksh"] {
+            assert_eq!(
+                run_with_args(&args(&["--shell", "completions", shell])),
+                2,
+                "{shell} completions report a usage error"
+            );
+            assert_eq!(
+                run_with_args(&args(&["--shell", "init", shell])),
+                0,
+                "{shell} init is a safe no-op"
+            );
+        }
+    }
+
+    #[test]
+    fn config_test_returns_ex_config_for_invalid_config() {
+        let temp_root = std::env::var_os("TMPDIR")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(std::path::PathBuf::from)
+                    .map(|home| home.join(".local/tmp"))
+            })
+            .expect("tests need TMPDIR or HOME for project-scoped temporary files");
+        let dir = temp_root
+            .join("casapps/cashttpd/runs")
+            .join(format!("cashttpd-cli-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create project-scoped test directory");
+        let path = dir.join("invalid.yaml");
+        std::fs::write(&path, "not: [valid: yaml").expect("write malformed config");
+        let path_string = path.to_string_lossy().into_owned();
+        let status = run_with_args(&args(&["--config-test", "--config", &path_string]));
+        std::fs::remove_file(&path).expect("remove malformed config");
+        std::fs::remove_dir(&dir).expect("remove project-scoped test directory");
+        assert_eq!(status, 78);
     }
 
     #[test]

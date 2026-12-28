@@ -6,6 +6,17 @@ debug: false
 tls:
   enabled: false
 directory_listing: false
+logging:
+  protocol:
+    http:
+      access:
+        type: combined
+        rotate: weekly,50MB
+        keep: none
+      error:
+        type: standard
+        rotate: weekly,50MB
+        keep: none
 theme: dark
 daemon:
   shutdown_timeout: 30

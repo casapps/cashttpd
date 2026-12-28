@@ -270,8 +270,8 @@ jobs:
           docker run --rm \
             --name "$(basename "$GITHUB_REPOSITORY")-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
             --entrypoint sh \
-            -v "$PWD":/work -w /work casjaysdev/rust:latest -c 'cargo cyclonedx --format json'
-          cp bom.json "binaries/${{ github.event.repository.name }}-bom.json"
+            -v "$PWD":/work -w /work casjaysdev/rust:latest -c 'cargo cyclonedx --format json --override-filename bom.cdx'
+          cp bom.cdx.json "binaries/${{ github.event.repository.name }}-bom.json"
 
       - name: Generate aggregate checksums
         # Two aggregate checksum files covering every published artifact

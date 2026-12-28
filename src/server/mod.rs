@@ -310,10 +310,10 @@ pub fn run(
             .canonicalize()
             .unwrap_or_else(|_| opts.base_dir.clone()),
     );
-    let name = crate::config::derived_name(&base_dir);
     let logger = Arc::new(Logger::open_with_policy(
         &opts.log_dir,
-        &name,
+        &opts.logging_access_file,
+        &opts.logging_error_file,
         quiet,
         &opts.logging_access_format,
         &opts.logging_access_rotate,
@@ -928,9 +928,11 @@ fn config_needs_proxy_restart(old: &ServeOptions, new: &ServeOptions) -> bool {
 /// (IDEA.md "Logging" → "Log rotation and retention").
 fn config_needs_logger_reopen(old: &ServeOptions, new: &ServeOptions) -> bool {
     old.log_dir != new.log_dir
+        || old.logging_access_file != new.logging_access_file
         || old.logging_access_format != new.logging_access_format
         || old.logging_access_rotate != new.logging_access_rotate
         || old.logging_access_keep != new.logging_access_keep
+        || old.logging_error_file != new.logging_error_file
         || old.logging_error_format != new.logging_error_format
         || old.logging_error_rotate != new.logging_error_rotate
         || old.logging_error_keep != new.logging_error_keep
@@ -1196,20 +1198,18 @@ fn apply_reload_inner(
 
     let logger = if config_needs_logger_reopen(&current.opts, &new_opts) {
         match std::fs::create_dir_all(&new_opts.log_dir) {
-            Ok(()) => {
-                let name = crate::config::derived_name(base_dir);
-                Arc::new(Logger::open_with_policy(
-                    &new_opts.log_dir,
-                    &name,
-                    quiet,
-                    &new_opts.logging_access_format,
-                    &new_opts.logging_access_rotate,
-                    &new_opts.logging_access_keep,
-                    &new_opts.logging_error_format,
-                    &new_opts.logging_error_rotate,
-                    &new_opts.logging_error_keep,
-                ))
-            }
+            Ok(()) => Arc::new(Logger::open_with_policy(
+                &new_opts.log_dir,
+                &new_opts.logging_access_file,
+                &new_opts.logging_error_file,
+                quiet,
+                &new_opts.logging_access_format,
+                &new_opts.logging_access_rotate,
+                &new_opts.logging_access_keep,
+                &new_opts.logging_error_format,
+                &new_opts.logging_error_rotate,
+                &new_opts.logging_error_keep,
+            )),
             Err(err) => {
                 warnings.push(crate::common::i18n::message(
                     "server.reload.log_dir_failed",
@@ -1219,9 +1219,11 @@ fn apply_reload_inner(
                     ],
                 ));
                 new_opts.log_dir = current.opts.log_dir.clone();
+                new_opts.logging_access_file = current.opts.logging_access_file.clone();
                 new_opts.logging_access_format = current.opts.logging_access_format.clone();
                 new_opts.logging_access_rotate = current.opts.logging_access_rotate.clone();
                 new_opts.logging_access_keep = current.opts.logging_access_keep.clone();
+                new_opts.logging_error_file = current.opts.logging_error_file.clone();
                 new_opts.logging_error_format = current.opts.logging_error_format.clone();
                 new_opts.logging_error_rotate = current.opts.logging_error_rotate.clone();
                 new_opts.logging_error_keep = current.opts.logging_error_keep.clone();
@@ -3457,7 +3459,8 @@ impl Logger {
     fn open(log_dir: &Path, name: &str, _quiet: bool) -> Self {
         Self::open_with_policy(
             log_dir,
-            name,
+            &format!("{name}_access.log"),
+            &format!("{name}_error.log"),
             false,
             "combined",
             "weekly,50MB",
@@ -3476,7 +3479,8 @@ impl Logger {
     #[allow(clippy::too_many_arguments)]
     fn open_with_policy(
         log_dir: &Path,
-        name: &str,
+        access_file: &str,
+        error_file: &str,
         _quiet: bool,
         access_format: &str,
         access_rotate: &str,
@@ -3485,16 +3489,8 @@ impl Logger {
         error_rotate: &str,
         error_keep: &str,
     ) -> Self {
-        let access = LogStream::open(
-            log_dir.join(format!("{name}_access.log")),
-            access_rotate,
-            access_keep,
-        );
-        let error = LogStream::open(
-            log_dir.join(format!("{name}_error.log")),
-            error_rotate,
-            error_keep,
-        );
+        let access = LogStream::open(log_dir.join(access_file), access_rotate, access_keep);
+        let error = LogStream::open(log_dir.join(error_file), error_rotate, error_keep);
         Self {
             access: std::sync::Mutex::new(access),
             error: std::sync::Mutex::new(error),
@@ -3503,47 +3499,36 @@ impl Logger {
         }
     }
 
-    // Mirrors the Apache "combined" access-log format's own field list
-    // (IDEA.md "Logging") — client, method, path, version, status, bytes,
-    // and headers (for referer/user-agent) are exactly the fields that
-    // format requires per line; grouping them would just wrap that spec.
+    // Preserves Apache combined field order while redacting request data per
+    // AI.md PART 14 "Protocol Logging".
     #[allow(clippy::too_many_arguments)]
     fn access(
         &self,
-        client: &str,
+        _client: &str,
         method: &str,
         path: &str,
         version: &str,
         status: u16,
         bytes: u64,
-        headers: &HashMap<String, String>,
+        _headers: &HashMap<String, String>,
     ) {
-        let host = client.rsplit_once(':').map(|(h, _)| h).unwrap_or(client);
         let now = format_http_date(
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0),
         );
-        let referer = headers
-            .get("referer")
-            .cloned()
-            .unwrap_or_else(|| "-".to_string());
-        let agent = headers
-            .get("user-agent")
-            .cloned()
-            .unwrap_or_else(|| "-".to_string());
         let line = access_log_line(
             &self.access_format,
-            host,
+            "-",
             &now,
             method,
-            path,
+            if path.starts_with('/') { "/*" } else { "-" },
             version,
             status,
             bytes,
-            &referer,
-            &agent,
+            "-",
+            "-",
         );
         if let Ok(mut guard) = self.access.lock() {
             guard.write_line(&line);
@@ -3587,42 +3572,49 @@ impl Logger {
 #[allow(clippy::too_many_arguments)]
 fn access_log_line(
     format: &str,
-    host: &str,
+    _host: &str,
     timestamp: &str,
     method: &str,
     path: &str,
     version: &str,
     status: u16,
     bytes: u64,
-    referer: &str,
-    user_agent: &str,
+    _referer: &str,
+    _user_agent: &str,
 ) -> String {
+    let safe_method = info::safe_method(method);
+    let safe_path = if path.starts_with('/') { "/*" } else { "-" };
+    let safe_version = if matches!(version, "HTTP/1.0" | "HTTP/1.1" | "HTTP/2" | "HTTP/3") {
+        version
+    } else {
+        "-"
+    };
     if format == "json" {
         return serde_json::json!({
             "timestamp": timestamp,
-            "client": host,
-            "method": method,
-            "path": path,
-            "protocol": version,
+            "client": "-",
+            "method": safe_method,
+            "path": safe_path,
+            "protocol": safe_version,
             "status": status,
             "bytes": bytes,
-            "referer": referer,
-            "user_agent": user_agent,
+            "referer": "-",
+            "user_agent": "-",
         })
         .to_string()
             + "\n";
     }
     format!(
         "{} - - [{}] \"{} {} {}\" {} {} \"{}\" \"{}\"\n",
-        escape_log_field(host),
+        "-",
         escape_log_field(timestamp),
-        escape_log_field(method),
-        escape_log_field(path),
-        escape_log_field(version),
+        escape_log_field(safe_method),
+        safe_path,
+        safe_version,
         status,
         bytes,
-        escape_log_field(referer),
-        escape_log_field(user_agent),
+        "-",
+        "-",
     )
 }
 
@@ -3695,9 +3687,11 @@ pub(crate) mod tests {
             mime_types: Default::default(),
             script_handlers: Default::default(),
             proxy: Default::default(),
+            logging_access_file: "access.log".to_string(),
             logging_access_format: "combined".to_string(),
             logging_access_rotate: "weekly,50MB".to_string(),
             logging_access_keep: "none".to_string(),
+            logging_error_file: "error.log".to_string(),
             logging_error_format: "standard".to_string(),
             logging_error_rotate: "weekly,50MB".to_string(),
             logging_error_keep: "none".to_string(),
@@ -3720,7 +3714,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn access_log_json_format_escapes_request_fields() {
+    fn access_log_json_format_redacts_request_fields() {
         let line = access_log_line(
             "json",
             "127.0.0.1",
@@ -3734,7 +3728,10 @@ pub(crate) mod tests {
             "agent",
         );
         let value: serde_json::Value = serde_json::from_str(line.trim_end()).unwrap();
-        assert_eq!(value["path"], "/a\"b\nnext");
+        assert_eq!(value["client"], "-");
+        assert_eq!(value["path"], "/*");
+        assert_eq!(value["referer"], "-");
+        assert_eq!(value["user_agent"], "-");
         assert_eq!(value["status"], 200);
     }
 
@@ -3752,9 +3749,10 @@ pub(crate) mod tests {
             "",
             "agent\r\nforged",
         );
-        assert!(!line.contains("\nforged-entry"));
-        assert!(!line.contains("\r\nforged"));
-        assert!(line.contains("\\nforged-entry"));
+        assert!(!line.contains("safe"));
+        assert!(!line.contains("forged-entry"));
+        assert!(!line.contains("forged"));
+        assert!(line.contains("\"GET /* HTTP/1.1\""));
     }
 
     #[test]
@@ -4699,6 +4697,10 @@ pub(crate) mod tests {
         let mut keep_changed = base.clone();
         keep_changed.logging_error_keep = "7d".to_string();
         assert!(config_needs_logger_reopen(&base, &keep_changed));
+
+        let mut file_changed = base.clone();
+        file_changed.logging_access_file = "custom-access.log".to_string();
+        assert!(config_needs_logger_reopen(&base, &file_changed));
     }
 
     #[test]

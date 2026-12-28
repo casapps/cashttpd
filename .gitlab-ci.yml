@@ -21,9 +21,9 @@ test:
 
 interop:
   stage: test
-  image: docker:latest
+  image: docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
   services:
-    - name: docker:dind
+    - name: docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
       command: ["--tls=false"]
   variables:
     DOCKER_HOST: tcp://docker:2375
@@ -39,24 +39,37 @@ docs:
 
 license-compliance:
   stage: test
-  image: docker:latest
+  image: docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
   services:
-    - docker:dind
+    - docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
   script:
     - |
+      set -eu
       PROJECT_NAME="$CI_PROJECT_NAME"
       PROJECT_IMAGE="casjaysdev/rust:latest"
+      PROJECT_TMP_DIR="${TMPDIR:-/tmp}/casapps/$PROJECT_NAME"
+      mkdir -p "$PROJECT_TMP_DIR/runs"
+      LICENSE_CHECK_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/license-check-XXXXXX")"
+      trap 'rm -r -- "$LICENSE_CHECK_DIR"' EXIT INT TERM
       docker run --rm --no-healthcheck \
         --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
         --memory=8g --cpus=4 --cpu-shares=1024 \
         --entrypoint sh -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
-        -c 'cargo deny check licenses advisories bans sources && cargo about generate about.hbs > LICENSE.generated.md'
-    - sed -n '/<!-- GENERATED:/,$p' LICENSE.md > LICENSE.committed-generated.md
-    # Some upstream crates (e.g. mime_guess) ship an embedded LICENSE file
-    # with CRLF line endings, which cargo-about copies verbatim, while
-    # `.gitattributes`' `* text=auto` normalizes them to LF on commit. Strip
-    # \r from both sides so that normalization isn't reported as drift.
-    - diff <(tr -d '\r' < LICENSE.committed-generated.md) <(tr -d '\r' < LICENSE.generated.md)
+        -c 'cargo deny check licenses advisories bans sources'
+      docker run --rm --no-healthcheck \
+        --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+        --memory=8g --cpus=4 --cpu-shares=1024 \
+        --entrypoint sh -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
+        -c 'cargo about generate --all-features about.hbs' > "$LICENSE_CHECK_DIR/LICENSE.generated.md"
+      sed -n '/<!-- GENERATED:/,$p' LICENSE.md > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md"
+      # Normalize CRLF, trailing whitespace, and trailing blank lines from
+      # embedded upstream license texts before checking generated attribution.
+      normalize_license() {
+        tr -d '\r' | awk '{ sub(/[[:space:]]+$/, ""); lines[NR] = $0 } END { while (NR > 0 && lines[NR] == "") NR--; for (i = 1; i <= NR; i++) print lines[i] }'
+      }
+      normalize_license < "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md" > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md"
+      normalize_license < "$LICENSE_CHECK_DIR/LICENSE.generated.md" > "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md"
+      diff "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md" "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md"
 
 build:
   stage: build
@@ -65,7 +78,7 @@ build:
 
 secret-scan:
   stage: security
-  image: trufflesecurity/trufflehog:latest
+  image: trufflesecurity/trufflehog@sha256:690ced359cf0dbb746e191ec3e418e0624aeb7af919944128137ce5220e0bdbf
   variables:
     GIT_DEPTH: 0
   script:
@@ -79,25 +92,16 @@ secret-scan:
 
 workflow-policy:
   stage: security
+  image: docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
   script:
-    - set -eo pipefail
-    # `@(v?[0-9]|main|master)` also matches a real 40-char SHA that happens to
-    # start with a decimal digit (e.g. `@76071ef0...`), producing false
-    # positives — confirmed via a real CI run. Extract each `uses:` ref and
-    # reject only refs that are NOT a full 40-char hex SHA.
-    - 'bad=$(grep -RhnoE "^\s*uses:\s*[^@]+@[^[:space:]]+" .github/ .gitea/ .forgejo/ 2>/dev/null | grep -vE "@[0-9a-fA-F]{40}$" || true)'
-    - |
-      if [[ -n "$bad" ]]; then
-        echo "Unpinned actions found (must be 40-char SHAs):"
-        echo "$bad"
-        exit 1
-      fi
+    - apk add --no-cache python3
+    - python3 scripts/check-workflow-pins.py
 
 vuln-scan:
   stage: security
-  image: docker:latest
+  image: docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
   services:
-    - docker:dind
+    - docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
   rules:
     - exists:
         - Cargo.lock
@@ -112,12 +116,12 @@ vuln-scan:
 
 image-scan:
   stage: security
-  image: aquasec/trivy:0.70.0
+  image: aquasec/trivy@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e
   rules:
     - exists:
         - docker/Dockerfile
   services:
-    - docker:dind
+    - docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
   variables:
     DOCKER_BUILDKIT: "1"
   script:
@@ -216,9 +220,9 @@ release-sbom:
     - release-build
   rules:
     - if: '$CI_COMMIT_TAG'
-  image: docker:latest
+  image: docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
   services:
-    - docker:dind
+    - docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
   script:
     # `cargo-cyclonedx` is part of casjaysdev/rust:latest (verified directly
     # against the image: /usr/local/bin/cargo-cyclonedx is present), so this
@@ -228,8 +232,8 @@ release-sbom:
       docker run --rm --no-healthcheck \
         --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
         --memory=8g --cpus=4 --cpu-shares=1024 \
-        --entrypoint sh -v "$PWD":/work -w /work "$PROJECT_IMAGE" -c 'cargo cyclonedx --format json'
-    - cp bom.json "binaries/$CI_PROJECT_NAME-bom.json"
+        --entrypoint sh -v "$PWD":/work -w /work "$PROJECT_IMAGE" -c 'cargo cyclonedx --format json --override-filename bom.cdx'
+    - cp bom.cdx.json "binaries/$CI_PROJECT_NAME-bom.json"
     # Two aggregate checksum files covering every published artifact
     # (AI.md PART 2 "Binary Model" / PART 5 "Release Artifacts") — never
     # per-artifact sidecar files.
@@ -240,9 +244,9 @@ release-sbom:
     expire_in: never
 
 .publish-image:
-  image: docker:latest
+  image: docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
   services:
-    - docker:dind
+    - docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
   before_script:
     - |
       set -eu
@@ -382,7 +386,7 @@ publish-devel-image:
 
 release-publish:
   stage: release
-  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  image: registry.gitlab.com/gitlab-org/release-cli@sha256:3f52d526f48e8d10625c722fa6d6423ee82aadeae1b1aa91f07b62551d96dacf
   needs:
     - release-build
     - release-sbom

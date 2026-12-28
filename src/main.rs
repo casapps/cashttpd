@@ -14,6 +14,13 @@ mod support;
 mod ui;
 
 fn main() {
+    if rustls::crypto::aws_lc_rs::default_provider()
+        .install_default()
+        .is_err()
+    {
+        eprintln!("cashttpd: unable to install the AWS-LC TLS provider");
+        std::process::exit(78);
+    }
     if let Err(error) = common::i18n::validate_catalogs() {
         eprintln!("cashttpd: invalid localization catalogs: {error}");
         std::process::exit(78);
