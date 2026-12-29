@@ -83,7 +83,9 @@ TLS uses RFC 8446. It does not define a proprietary wire protocol.
   A running server reloads supported configuration changes.
 - **Logging:** Keep separate HTTP access and error logs locally. Configure
   each stream's safe filename, record type, rotation, and retention through
-  `log.protocol.http.access` and `log.protocol.http.error`.
+  `log.protocol.http.access` and `log.protocol.http.error`. General application
+  events and errors use `log.app` and `log.error` with built-in rotation and
+  retention; the shared log level and policies are configurable under `log`.
 
 **Data models:**
 - **Server configuration:** Listener address and port, project root, logging,

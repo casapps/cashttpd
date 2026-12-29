@@ -92,9 +92,13 @@ configured independently with `log.protocol.http.access` and
 `log.protocol.http.error`. Each stream accepts a safe basename in `file`,
 a record format in `type`, and independent `rotate` / `keep` policies. Access
 types are `combined`, `common`, `nginx`, or `json`; error types are `standard`
-or `json`. The default files are derived from the served project directory
-and use `combined` access and `standard` error records. An unknown-length
-streamed proxy response is
+or `json`. General events and application errors use `log.app` and `log.error`
+with `app.log` and `error.log` defaults. `log.level`, `log.rotate`, and
+`log.keep` set their shared level and rotation defaults; each general stream
+can override its format, filename, rotation, retention, and compression.
+Protocol files are derived from the served project directory and use
+`combined` access and `standard` error records. An unknown-length streamed
+proxy response is
 passed through uncompressed and marked with
 `X-Cashttpd-Compression: skipped-unknown-length`. See `cashttpd serve --help`
 for the available server options. `daemon.shutdown_timeout` controls how many
