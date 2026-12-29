@@ -445,6 +445,8 @@
     },
     "error": {
       "listen_empty": "L’adresse d’écoute ne doit pas être vide.",
+      "log_level_invalid": "log.level doit être debug, info, warn ou error.",
+      "log_files_not_unique": "Les noms de fichier des flux de journaux doivent être uniques.",
       "tls_fqdn_required": "tls.enabled nécessite fqdn ou --fqdn.",
       "sidecar_port_required": "daemon.sidecar.port est requis lorsque sidecar.enabled vaut true.",
       "sidecar_address_invalid": "daemon.sidecar.address doit être une adresse IP.",

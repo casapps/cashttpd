@@ -39,11 +39,13 @@ Started: 2026-12-27
 - Moved generated license-check output to project-scoped temporary directories, enabled all-features attribution generation, and aligned provider jobs with the normalized license-content comparison.
 - Updated the AWS-LC TLS setup to install the provider once at startup and use its default key-exchange ordering; removed the obsolete `prefer-post-quantum` feature.
 - Updated the Rust terminal dependency stack and refreshed the lockfile and generated third-party license attributions.
+- Implemented the current `log` schema for general application and error streams, HTTP access and error streams, unique safe log filenames, project-over-global settings, and compressed rotated logs. Protocol streams inherit global rotation and retention defaults unless a stream overrides them.
 
 ## Final verification
 
 - `cargo fmt --all --check` and workspace Clippy pass in the Rust toolchain container.
-- `make test` passes all 242 tests, the coverage threshold, HTTP/TLS interop, and shell-completion checks.
+- `make test` passes all 250 tests, the coverage threshold, HTTP/TLS interop, and shell-completion checks.
+- Workspace Clippy passes with all targets and features and warnings denied.
 - `make release` passes Linux, Windows, and macOS artifacts for x86_64 and ARM64, including static-link checks. Both checksum manifests validate all six binaries and `version.txt`.
 - `cargo audit`, `cargo deny`, and `cargo doc --workspace --no-deps` pass. `cargo deny` reports non-fatal duplicate-version and unmatched-allowlist warnings.
 - The default dependency tree contains no `ring`; the workflow-pin checker, YAML parsing, targeted `act` job listing, and `act` license-compliance job pass.

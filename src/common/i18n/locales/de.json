@@ -436,6 +436,8 @@
     },
     "error": {
       "listen_empty": "Die Listen-Adresse darf nicht leer sein.",
+      "log_level_invalid": "log.level muss debug, info, warn oder error sein.",
+      "log_files_not_unique": "Die Dateinamen der Logstreams müssen eindeutig sein.",
       "tls_fqdn_required": "tls.enabled erfordert fqdn oder --fqdn.",
       "sidecar_port_required": "daemon.sidecar.port ist erforderlich, wenn sidecar.enabled true ist.",
       "sidecar_address_invalid": "daemon.sidecar.address muss eine IP-Adresse sein.",

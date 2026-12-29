@@ -6,7 +6,18 @@ debug: false
 tls:
   enabled: false
 directory_listing: false
-logging:
+log:
+  level: info
+  rotate: weekly,50MB
+  keep: none
+  app:
+    file: app.log
+    type: text
+    compress: false
+  error:
+    file: error.log
+    type: text
+    compress: false
   protocol:
     http:
       access:

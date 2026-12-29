@@ -321,7 +321,11 @@ pub fn run(
         &opts.logging_error_format,
         &opts.logging_error_rotate,
         &opts.logging_error_keep,
+        &opts.app_log,
+        &opts.app_error_log,
+        &opts.log_level,
     ));
+    logger.app_event("info", "server started");
 
     let banner = crate::common::i18n::message(
         "server.startup.listening",
@@ -705,6 +709,11 @@ pub fn run(
             ],
         )
     );
+    runtime
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .logger
+        .app_event("info", "server stopped");
 
     Ok(())
 }
@@ -936,6 +945,9 @@ fn config_needs_logger_reopen(old: &ServeOptions, new: &ServeOptions) -> bool {
         || old.logging_error_format != new.logging_error_format
         || old.logging_error_rotate != new.logging_error_rotate
         || old.logging_error_keep != new.logging_error_keep
+        || old.log_level != new.log_level
+        || old.app_log != new.app_log
+        || old.app_error_log != new.app_error_log
 }
 
 /// One reload attempt: re-runs `crate::config::load` with the original
@@ -1209,6 +1221,9 @@ fn apply_reload_inner(
                 &new_opts.logging_error_format,
                 &new_opts.logging_error_rotate,
                 &new_opts.logging_error_keep,
+                &new_opts.app_log,
+                &new_opts.app_error_log,
+                &new_opts.log_level,
             )),
             Err(err) => {
                 warnings.push(crate::common::i18n::message(
@@ -3361,11 +3376,12 @@ struct LogStream {
     file: Option<std::fs::File>,
     rotate: crate::support::rotation::RotatePolicy,
     keep: crate::support::rotation::KeepPolicy,
+    compress: bool,
     period_start: u64,
 }
 
 impl LogStream {
-    fn open(path: PathBuf, rotate_spec: &str, keep_spec: &str) -> Self {
+    fn open(path: PathBuf, rotate_spec: &str, keep_spec: &str, compress: bool) -> Self {
         let rotate = crate::support::rotation::parse_rotate(rotate_spec);
         let keep = crate::support::rotation::parse_keep(keep_spec);
         // Retention is checked once at startup, to catch files that aged
@@ -3393,6 +3409,7 @@ impl LogStream {
             file,
             rotate,
             keep,
+            compress,
             period_start,
         }
     }
@@ -3411,17 +3428,23 @@ impl LogStream {
             return;
         }
         self.file = None;
-        if crate::support::rotation::rotate_file(&self.path, self.keep).is_ok() {
+        if crate::support::rotation::rotate_file_with_compression(
+            &self.path,
+            self.keep,
+            self.compress,
+        )
+        .is_ok()
+        {
             self.period_start = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
-            self.file = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&self.path)
-                .ok();
         }
+        self.file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+            .ok();
     }
 
     fn write_line(&mut self, line: &str) {
@@ -3450,8 +3473,13 @@ impl LogStream {
 struct Logger {
     access: std::sync::Mutex<LogStream>,
     error: std::sync::Mutex<LogStream>,
+    app: std::sync::Mutex<LogStream>,
+    app_error: std::sync::Mutex<LogStream>,
     access_format: String,
     error_format: String,
+    app_format: String,
+    app_error_format: String,
+    log_level: String,
 }
 
 impl Logger {
@@ -3468,6 +3496,9 @@ impl Logger {
             "standard",
             "weekly,50MB",
             "none",
+            &crate::config::LogOptions::application(),
+            &crate::config::LogOptions::error(),
+            "debug",
         )
     }
 
@@ -3488,14 +3519,34 @@ impl Logger {
         error_format: &str,
         error_rotate: &str,
         error_keep: &str,
+        app_log: &crate::config::LogOptions,
+        app_error_log: &crate::config::LogOptions,
+        log_level: &str,
     ) -> Self {
-        let access = LogStream::open(log_dir.join(access_file), access_rotate, access_keep);
-        let error = LogStream::open(log_dir.join(error_file), error_rotate, error_keep);
+        let access = LogStream::open(log_dir.join(access_file), access_rotate, access_keep, false);
+        let error = LogStream::open(log_dir.join(error_file), error_rotate, error_keep, false);
+        let app = LogStream::open(
+            log_dir.join(&app_log.file),
+            &app_log.rotate,
+            &app_log.keep,
+            app_log.compress,
+        );
+        let app_error = LogStream::open(
+            log_dir.join(&app_error_log.file),
+            &app_error_log.rotate,
+            &app_error_log.keep,
+            app_error_log.compress,
+        );
         Self {
             access: std::sync::Mutex::new(access),
             error: std::sync::Mutex::new(error),
+            app: std::sync::Mutex::new(app),
+            app_error: std::sync::Mutex::new(app_error),
             access_format: access_format.to_ascii_lowercase(),
             error_format: error_format.to_ascii_lowercase(),
+            app_format: app_log.format.to_ascii_lowercase(),
+            app_error_format: app_error_log.format.to_ascii_lowercase(),
+            log_level: log_level.to_ascii_lowercase(),
         }
     }
 
@@ -3547,10 +3598,30 @@ impl Logger {
         if let Ok(mut guard) = self.error.lock() {
             guard.write_line(&line);
         }
+        let general_line = application_log_line(&self.app_error_format, "error", &now, message);
+        if let Ok(mut guard) = self.app_error.lock() {
+            guard.write_line(&general_line);
+        }
+    }
+
+    fn app_event(&self, level: &str, message: &str) {
+        if log_level_rank(level) < log_level_rank(&self.log_level) {
+            return;
+        }
+        let now = format_http_date(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+        );
+        let line = application_log_line(&self.app_format, level, &now, message);
+        if let Ok(mut guard) = self.app.lock() {
+            guard.write_line(&line);
+        }
     }
 
     fn reopen_logs(&self) {
-        for stream in [&self.access, &self.error] {
+        for stream in [&self.access, &self.error, &self.app, &self.app_error] {
             if let Ok(mut guard) = stream.lock()
                 && let Err(err) = guard.reopen()
             {
@@ -3635,6 +3706,31 @@ fn error_log_line(format: &str, timestamp: &str, message: &str) -> String {
     )
 }
 
+fn log_level_rank(level: &str) -> u8 {
+    match level.to_ascii_lowercase().as_str() {
+        "debug" => 0,
+        "info" => 1,
+        "warn" => 2,
+        "error" => 3,
+        _ => 2,
+    }
+}
+
+fn application_log_line(format: &str, level: &str, timestamp: &str, message: &str) -> String {
+    let message = message.replace(['\r', '\n'], " ");
+    if format == "json" {
+        serde_json::json!({
+            "timestamp": timestamp,
+            "level": level,
+            "message": message,
+        })
+        .to_string()
+            + "\n"
+    } else {
+        format!("[{timestamp}] [{level}] {message}\n")
+    }
+}
+
 fn escape_log_field(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for ch in value.chars() {
@@ -3687,14 +3783,19 @@ pub(crate) mod tests {
             mime_types: Default::default(),
             script_handlers: Default::default(),
             proxy: Default::default(),
-            logging_access_file: "access.log".to_string(),
+            logging_access_file: "cashttpd_access.log".to_string(),
             logging_access_format: "combined".to_string(),
             logging_access_rotate: "weekly,50MB".to_string(),
             logging_access_keep: "none".to_string(),
-            logging_error_file: "error.log".to_string(),
+            logging_error_file: "cashttpd_error.log".to_string(),
             logging_error_format: "standard".to_string(),
             logging_error_rotate: "weekly,50MB".to_string(),
             logging_error_keep: "none".to_string(),
+            log_level: "debug".to_string(),
+            log_rotate: "weekly,50MB".to_string(),
+            log_keep: "none".to_string(),
+            app_log: crate::config::LogOptions::application(),
+            app_error_log: crate::config::LogOptions::error(),
             theme: crate::config::ThemePreference::Dark,
             output_color: None,
             output_emoji: None,
@@ -3711,6 +3812,40 @@ pub(crate) mod tests {
             cors: Some(crate::config::builtin_cors_headers()),
             project_config_path: PathBuf::new(),
         }
+    }
+
+    #[test]
+    fn general_logger_writes_application_and_error_files() {
+        let dir = unique_dir("general-logging");
+        std::fs::create_dir_all(&dir).unwrap();
+        let logger = Logger::open(&dir, "service", false);
+        logger.app_event("info", "server started");
+        logger.error("listener could not reload");
+
+        let app = std::fs::read_to_string(dir.join("app.log")).unwrap();
+        let general_error = std::fs::read_to_string(dir.join("error.log")).unwrap();
+        let protocol_error = std::fs::read_to_string(dir.join("service_error.log")).unwrap();
+        assert!(app.contains("server started"));
+        assert!(general_error.contains("listener could not reload"));
+        assert!(protocol_error.contains("listener could not reload"));
+        drop(logger);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn application_log_level_filters_lower_severity_events() {
+        let dir = unique_dir("general-log-level");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut logger = Logger::open(&dir, "service", false);
+        logger.log_level = "warn".to_string();
+        logger.app_event("info", "filtered event");
+        logger.app_event("warn", "visible event");
+
+        let contents = std::fs::read_to_string(dir.join("app.log")).unwrap();
+        assert!(!contents.contains("filtered event"));
+        assert!(contents.contains("visible event"));
+        drop(logger);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

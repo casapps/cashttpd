@@ -175,7 +175,16 @@ pub fn should_rotate(policy: &RotatePolicy, current_len: u64, period_start_secs:
 /// date-stamped file in the same directory and applies retention, per
 /// IDEA.md "Log rotation and retention" — the active file always stays at
 /// the plain name.
+#[cfg(test)]
 pub fn rotate_file(active_path: &Path, keep: KeepPolicy) -> std::io::Result<()> {
+    rotate_file_with_compression(active_path, keep, false)
+}
+
+pub fn rotate_file_with_compression(
+    active_path: &Path,
+    keep: KeepPolicy,
+    compress: bool,
+) -> std::io::Result<()> {
     if !active_path.exists() {
         return Ok(());
     }
@@ -196,7 +205,59 @@ pub fn rotate_file(active_path: &Path, keep: KeepPolicy) -> std::io::Result<()> 
         n += 1;
     }
     std::fs::rename(active_path, &final_path)?;
+    if compress {
+        compress_rotated(&final_path)?;
+    }
     apply_retention(active_path, keep)
+}
+
+fn compress_rotated(path: &Path) -> std::io::Result<()> {
+    use flate2::{Compression, write::GzEncoder};
+    use std::io;
+
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "log path has no filename"))?;
+    let input = std::fs::File::open(path)?;
+    let mut compressed_name = name.to_os_string();
+    compressed_name.push(".gz");
+    let mut compressed_path = path.with_file_name(compressed_name.clone());
+    let mut suffix = 1;
+    while compressed_path.exists() {
+        compressed_name = name.to_os_string();
+        compressed_name.push(format!(".gz.{suffix}"));
+        compressed_path = path.with_file_name(compressed_name.clone());
+        suffix += 1;
+    }
+    let mut temporary_suffix = 0;
+    let (temporary_path, output) = loop {
+        let mut temporary_name = name.to_os_string();
+        temporary_name.push(format!(".gz.tmp.{temporary_suffix}"));
+        let temporary_path = path.with_file_name(temporary_name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary_path)
+        {
+            Ok(output) => break (temporary_path, output),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => temporary_suffix += 1,
+            Err(error) => return Err(error),
+        }
+    };
+
+    let result = (|| {
+        let mut encoder = GzEncoder::new(output, Compression::default());
+        let mut input = input;
+        io::copy(&mut input, &mut encoder)?;
+        encoder.finish()?.sync_all()?;
+        std::fs::rename(&temporary_path, &compressed_path)?;
+        std::fs::remove_file(path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary_path);
+    }
+    result
 }
 
 /// Deletes rotated siblings of `active_path` that fall outside `keep`.
@@ -337,6 +398,35 @@ mod tests {
             .filter(|e| e.file_name() != active.file_name().unwrap())
             .collect();
         assert!(remaining.is_empty());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn compressed_rotation_preserves_contents_and_retention() {
+        use std::io::Read;
+
+        let dir = std::env::temp_dir().join(format!(
+            "cashttpd-rotate-gzip-test-{}-{}",
+            std::process::id(),
+            now_secs()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let active = dir.join("app.log");
+        std::fs::write(&active, b"application event\n").unwrap();
+
+        rotate_file_with_compression(&active, KeepPolicy::Forever, true).unwrap();
+        assert!(!active.exists());
+        let compressed = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| path.extension().is_some_and(|extension| extension == "gz"))
+            .unwrap();
+        let mut decoder = flate2::read::GzDecoder::new(std::fs::File::open(compressed).unwrap());
+        let mut contents = Vec::new();
+        decoder.read_to_end(&mut contents).unwrap();
+        assert_eq!(contents, b"application event\n");
 
         std::fs::remove_dir_all(&dir).ok();
     }

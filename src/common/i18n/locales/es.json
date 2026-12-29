@@ -445,6 +445,8 @@
     },
     "error": {
       "listen_empty": "La dirección de escucha no puede estar vacía.",
+      "log_level_invalid": "log.level debe ser debug, info, warn o error.",
+      "log_files_not_unique": "Los nombres de archivo de los flujos de registro deben ser únicos.",
       "tls_fqdn_required": "tls.enabled requiere fqdn o --fqdn.",
       "sidecar_port_required": "Se requiere daemon.sidecar.port cuando sidecar.enabled es true.",
       "sidecar_address_invalid": "daemon.sidecar.address debe ser una dirección IP.",

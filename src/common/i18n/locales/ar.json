@@ -472,6 +472,8 @@
     },
     "error": {
       "listen_empty": "يجب ألا يكون عنوان الاستماع فارغًا.",
+      "log_level_invalid": "يجب أن تكون قيمة log.level إحدى القيم debug أو info أو warn أو error.",
+      "log_files_not_unique": "يجب أن تكون أسماء ملفات سجلات التدفق فريدة.",
       "tls_fqdn_required": "يتطلب tls.enabled ضبط fqdn أو استخدام --fqdn.",
       "sidecar_port_required": "يلزم ضبط daemon.sidecar.port عند تفعيل sidecar.enabled.",
       "sidecar_address_invalid": "يجب أن يكون daemon.sidecar.address عنوان IP.",

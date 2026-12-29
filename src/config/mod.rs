@@ -49,6 +49,11 @@ pub struct Layer {
     pub proxy: ProxyLayer,
     pub logging_access: LogStreamLayer,
     pub logging_error: LogStreamLayer,
+    pub log_level: Option<String>,
+    pub log_rotate: Option<String>,
+    pub log_keep: Option<String>,
+    pub app_log: LogStreamLayer,
+    pub app_error_log: LogStreamLayer,
     pub theme: Option<ThemePreference>,
     pub output_color: Option<bool>,
     pub output_emoji: Option<bool>,
@@ -120,10 +125,51 @@ pub struct LogStreamLayer {
     pub format: Option<String>,
     pub rotate: Option<String>,
     pub keep: Option<String>,
+    pub compress: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogOptions {
+    pub file: String,
+    pub format: String,
+    pub rotate: String,
+    pub keep: String,
+    pub compress: bool,
+}
+
+impl LogOptions {
+    #[cfg(test)]
+    pub fn application() -> Self {
+        Self {
+            file: "app.log".to_string(),
+            format: "text".to_string(),
+            rotate: "weekly,50MB".to_string(),
+            keep: "none".to_string(),
+            compress: false,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn error() -> Self {
+        Self {
+            file: "error.log".to_string(),
+            format: "text".to_string(),
+            rotate: "weekly,50MB".to_string(),
+            keep: "none".to_string(),
+            compress: false,
+        }
+    }
 }
 
 fn s(v: &Value, key: &str) -> Option<String> {
     v.get(key)?.as_str().map(str::to_string)
+}
+fn string_setting(v: &Value, key: &str) -> Option<String> {
+    let value = v.get(key)?;
+    value
+        .as_str()
+        .map(str::to_string)
+        .or_else(|| value.as_u64().map(|number| number.to_string()))
 }
 fn boolean_value(value: &Value) -> Option<bool> {
     if let Some(value) = value.as_bool() {
@@ -403,10 +449,16 @@ fn parse_layer(value: &Value) -> Layer {
         upstream: proxy_raw.and_then(|p| s(p, "upstream")),
         path_prefix: proxy_raw.and_then(|p| s(p, "path_prefix")),
     };
+    let log_raw = value.get("log");
     let logging_raw = value.get("logging");
-    let protocol_http = logging_raw
+    let protocol_http = log_raw
         .and_then(|logging| logging.get("protocol"))
-        .and_then(|protocol| protocol.get("http"));
+        .and_then(|protocol| protocol.get("http"))
+        .or_else(|| {
+            logging_raw
+                .and_then(|logging| logging.get("protocol"))
+                .and_then(|protocol| protocol.get("http"))
+        });
     let access_raw = protocol_http
         .and_then(|http| http.get("access"))
         .or_else(|| logging_raw.and_then(|logging| logging.get("access")));
@@ -419,7 +471,8 @@ fn parse_layer(value: &Value) -> Layer {
             .and_then(|access| s(access, "type"))
             .or_else(|| access_raw.and_then(|access| s(access, "format"))),
         rotate: access_raw.and_then(|a| s(a, "rotate")),
-        keep: access_raw.and_then(|a| s(a, "keep")),
+        keep: access_raw.and_then(|a| string_setting(a, "keep")),
+        compress: None,
     };
     let logging_error = LogStreamLayer {
         file: error_raw.and_then(|error| s(error, "file")),
@@ -427,7 +480,24 @@ fn parse_layer(value: &Value) -> Layer {
             .and_then(|error| s(error, "type"))
             .or_else(|| error_raw.and_then(|error| s(error, "format"))),
         rotate: error_raw.and_then(|e| s(e, "rotate")),
-        keep: error_raw.and_then(|e| s(e, "keep")),
+        keep: error_raw.and_then(|e| string_setting(e, "keep")),
+        compress: None,
+    };
+    let app_log_raw = log_raw.and_then(|logging| logging.get("app"));
+    let app_error_log_raw = log_raw.and_then(|logging| logging.get("error"));
+    let app_log = LogStreamLayer {
+        file: app_log_raw.and_then(|app| s(app, "file")),
+        format: app_log_raw.and_then(|app| s(app, "type")),
+        rotate: app_log_raw.and_then(|app| s(app, "rotate")),
+        keep: app_log_raw.and_then(|app| string_setting(app, "keep")),
+        compress: app_log_raw.and_then(|app| b(app, "compress", "log.app.compress")),
+    };
+    let app_error_log = LogStreamLayer {
+        file: app_error_log_raw.and_then(|error| s(error, "file")),
+        format: app_error_log_raw.and_then(|error| s(error, "type")),
+        rotate: app_error_log_raw.and_then(|error| s(error, "rotate")),
+        keep: app_error_log_raw.and_then(|error| string_setting(error, "keep")),
+        compress: app_error_log_raw.and_then(|error| b(error, "compress", "log.error.compress")),
     };
     let output_raw = value.get("output");
     let daemon_raw = value.get("daemon");
@@ -464,6 +534,11 @@ fn parse_layer(value: &Value) -> Layer {
         proxy,
         logging_access,
         logging_error,
+        log_level: log_raw.and_then(|logging| s(logging, "level")),
+        log_rotate: log_raw.and_then(|logging| s(logging, "rotate")),
+        log_keep: log_raw.and_then(|logging| string_setting(logging, "keep")),
+        app_log,
+        app_error_log,
         theme,
         output_color: output_raw.and_then(|o| b(o, "color", "output.color")),
         output_emoji: output_raw.and_then(|o| b(o, "emoji", "output.emoji")),
@@ -521,6 +596,11 @@ pub struct Resolved {
     pub logging_error_format: String,
     pub logging_error_rotate: String,
     pub logging_error_keep: String,
+    pub log_level: String,
+    pub log_rotate: String,
+    pub log_keep: String,
+    pub app_log: LogOptions,
+    pub app_error_log: LogOptions,
     /// User's persisted theme choice. `Auto` is resolved by the UI surface.
     pub theme: ThemePreference,
     /// Explicit setting for ANSI color, or `None` for terminal auto-detection.
@@ -627,6 +707,50 @@ fn log_file_name(
     } else {
         warn_unrecognized_config_value(setting);
         default
+    }
+}
+
+fn resolve_log_options(
+    project: &LogStreamLayer,
+    global: &LogStreamLayer,
+    default_file: &str,
+    default_format: &str,
+    default_rotate: &str,
+    default_keep: &str,
+    setting: &str,
+) -> LogOptions {
+    let format = project
+        .format
+        .clone()
+        .or_else(|| global.format.clone())
+        .unwrap_or_else(|| default_format.to_string())
+        .trim()
+        .to_ascii_lowercase();
+    let format = if matches!(format.as_str(), "text" | "json") {
+        format
+    } else {
+        warn_unrecognized_config_value(&format!("{setting}.type"));
+        default_format.to_string()
+    };
+    LogOptions {
+        file: log_file_name(
+            project.file.clone(),
+            global.file.clone(),
+            default_file.to_string(),
+            &format!("{setting}.file"),
+        ),
+        format,
+        rotate: project
+            .rotate
+            .clone()
+            .or_else(|| global.rotate.clone())
+            .unwrap_or_else(|| default_rotate.to_string()),
+        keep: project
+            .keep
+            .clone()
+            .or_else(|| global.keep.clone())
+            .unwrap_or_else(|| default_keep.to_string()),
+        compress: project.compress.or(global.compress).unwrap_or(false),
     }
 }
 
@@ -804,22 +928,42 @@ fn autogenerated_yaml(resolved: &Resolved) -> String {
         resolved.logging_access_rotate.clone().into(),
     );
     access.insert("keep".into(), resolved.logging_access_keep.clone().into());
-    let mut error = serde_norway::Mapping::new();
-    error.insert("file".into(), resolved.logging_error_file.clone().into());
-    error.insert("type".into(), resolved.logging_error_format.clone().into());
-    error.insert(
+    let mut protocol_error = serde_norway::Mapping::new();
+    protocol_error.insert("file".into(), resolved.logging_error_file.clone().into());
+    protocol_error.insert("type".into(), resolved.logging_error_format.clone().into());
+    protocol_error.insert(
         "rotate".into(),
         resolved.logging_error_rotate.clone().into(),
     );
-    error.insert("keep".into(), resolved.logging_error_keep.clone().into());
+    protocol_error.insert("keep".into(), resolved.logging_error_keep.clone().into());
     let mut http = serde_norway::Mapping::new();
     http.insert("access".into(), Value::Mapping(access));
-    http.insert("error".into(), Value::Mapping(error));
+    http.insert("error".into(), Value::Mapping(protocol_error));
     let mut protocol = serde_norway::Mapping::new();
     protocol.insert("http".into(), Value::Mapping(http));
-    let mut logging = serde_norway::Mapping::new();
-    logging.insert("protocol".into(), Value::Mapping(protocol));
-    root.insert("logging".into(), Value::Mapping(logging));
+    let mut app = serde_norway::Mapping::new();
+    app.insert("file".into(), resolved.app_log.file.clone().into());
+    app.insert("type".into(), resolved.app_log.format.clone().into());
+    app.insert("rotate".into(), resolved.app_log.rotate.clone().into());
+    app.insert("keep".into(), resolved.app_log.keep.clone().into());
+    app.insert("compress".into(), resolved.app_log.compress.into());
+    let mut general_error = serde_norway::Mapping::new();
+    general_error.insert("file".into(), resolved.app_error_log.file.clone().into());
+    general_error.insert("type".into(), resolved.app_error_log.format.clone().into());
+    general_error.insert(
+        "rotate".into(),
+        resolved.app_error_log.rotate.clone().into(),
+    );
+    general_error.insert("keep".into(), resolved.app_error_log.keep.clone().into());
+    general_error.insert("compress".into(), resolved.app_error_log.compress.into());
+    let mut log = serde_norway::Mapping::new();
+    log.insert("level".into(), resolved.log_level.clone().into());
+    log.insert("rotate".into(), resolved.log_rotate.clone().into());
+    log.insert("keep".into(), resolved.log_keep.clone().into());
+    log.insert("app".into(), Value::Mapping(app));
+    log.insert("error".into(), Value::Mapping(general_error));
+    log.insert("protocol".into(), Value::Mapping(protocol));
+    root.insert("log".into(), Value::Mapping(log));
     root.insert(
         "theme".into(),
         match resolved.theme {
@@ -1056,50 +1200,90 @@ pub fn load(cli: &CliOverrides, autogenerate: bool) -> io::Result<Resolved> {
         project.logging_access.file.clone(),
         global.logging_access.file.clone(),
         format!("{log_name}_access.log"),
-        "logging.protocol.http.access.file",
+        "log.protocol.http.access.file",
     );
     let logging_error_file = log_file_name(
         project.logging_error.file.clone(),
         global.logging_error.file.clone(),
         format!("{log_name}_error.log"),
-        "logging.protocol.http.error.file",
+        "log.protocol.http.error.file",
     );
     let logging_access_format = log_format(
         project.logging_access.format.clone(),
         global.logging_access.format.clone(),
         "combined",
-        "logging.protocol.http.access.type",
+        "log.protocol.http.access.type",
     );
-    let logging_access_rotate = project
-        .logging_access
-        .rotate
-        .clone()
-        .or_else(|| global.logging_access.rotate.clone())
-        .unwrap_or_else(|| "weekly,50MB".to_string());
-    let logging_access_keep = project
-        .logging_access
-        .keep
-        .clone()
-        .or_else(|| global.logging_access.keep.clone())
-        .unwrap_or_else(|| "none".to_string());
     let logging_error_format = log_format(
         project.logging_error.format.clone(),
         global.logging_error.format.clone(),
         "standard",
-        "logging.protocol.http.error.type",
+        "log.protocol.http.error.type",
     );
+    let log_rotate = project
+        .log_rotate
+        .clone()
+        .or_else(|| global.log_rotate.clone())
+        .unwrap_or_else(|| "weekly,50MB".to_string());
+    let log_keep = project
+        .log_keep
+        .clone()
+        .or_else(|| global.log_keep.clone())
+        .unwrap_or_else(|| "none".to_string());
     let logging_error_rotate = project
         .logging_error
         .rotate
         .clone()
         .or_else(|| global.logging_error.rotate.clone())
-        .unwrap_or_else(|| "weekly,50MB".to_string());
+        .unwrap_or_else(|| log_rotate.clone());
     let logging_error_keep = project
         .logging_error
         .keep
         .clone()
         .or_else(|| global.logging_error.keep.clone())
-        .unwrap_or_else(|| "none".to_string());
+        .unwrap_or_else(|| log_keep.clone());
+    let logging_access_rotate = project
+        .logging_access
+        .rotate
+        .clone()
+        .or_else(|| global.logging_access.rotate.clone())
+        .unwrap_or_else(|| log_rotate.clone());
+    let logging_access_keep = project
+        .logging_access
+        .keep
+        .clone()
+        .or_else(|| global.logging_access.keep.clone())
+        .unwrap_or_else(|| log_keep.clone());
+    let log_level = project
+        .log_level
+        .clone()
+        .or_else(|| global.log_level.clone())
+        .unwrap_or_else(|| "info".to_string())
+        .to_ascii_lowercase();
+    let log_level = if matches!(log_level.as_str(), "debug" | "info" | "warn" | "error") {
+        log_level
+    } else {
+        warn_unrecognized_config_value("log.level");
+        "warn".to_string()
+    };
+    let app_log = resolve_log_options(
+        &project.app_log,
+        &global.app_log,
+        "app.log",
+        "text",
+        &log_rotate,
+        &log_keep,
+        "log.app",
+    );
+    let app_error_log = resolve_log_options(
+        &project.app_error_log,
+        &global.app_error_log,
+        "error.log",
+        "text",
+        &log_rotate,
+        &log_keep,
+        "log.error",
+    );
     let theme = pick_theme_env("CASHTTPD_THEME")
         .or(project.theme)
         .or(global.theme)
@@ -1154,6 +1338,11 @@ pub fn load(cli: &CliOverrides, autogenerate: bool) -> io::Result<Resolved> {
         logging_error_format,
         logging_error_rotate,
         logging_error_keep,
+        log_level,
+        log_rotate,
+        log_keep,
+        app_log,
+        app_error_log,
         theme,
         output_color,
         output_emoji,
@@ -1197,6 +1386,21 @@ pub fn validate_resolved(resolved: &Resolved) -> Result<(), String> {
     if resolved.tls_enabled && resolved.fqdn.as_deref().unwrap_or("").trim().is_empty() {
         return Err(crate::common::i18n::text("config.error.tls_fqdn_required").to_string());
     }
+    if !matches!(
+        resolved.log_level.as_str(),
+        "debug" | "info" | "warn" | "error"
+    ) {
+        return Err(crate::common::i18n::text("config.error.log_level_invalid").to_string());
+    }
+    let log_files = [
+        resolved.app_log.file.as_str(),
+        resolved.app_error_log.file.as_str(),
+        resolved.logging_access_file.as_str(),
+        resolved.logging_error_file.as_str(),
+    ];
+    if !log_file_names_unique(log_files) {
+        return Err(crate::common::i18n::text("config.error.log_files_not_unique").to_string());
+    }
     if resolved.sidecar_enabled {
         if resolved.sidecar_port.is_none() {
             return Err(
@@ -1232,6 +1436,13 @@ pub fn validate_resolved(resolved: &Resolved) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+fn log_file_names_unique(files: [&str; 4]) -> bool {
+    files
+        .iter()
+        .enumerate()
+        .all(|(index, file)| !files[..index].contains(file))
 }
 
 #[cfg(test)]
@@ -1502,7 +1713,7 @@ mod tests {
                 Some(" JSON ".into()),
                 None,
                 "combined",
-                "logging.protocol.http.access.type"
+                "log.protocol.http.access.type"
             ),
             "json"
         );
@@ -1511,7 +1722,7 @@ mod tests {
                 Some("text".into()),
                 None,
                 "combined",
-                "logging.protocol.http.access.type"
+                "log.protocol.http.access.type"
             ),
             "text"
         );
@@ -1520,7 +1731,7 @@ mod tests {
                 Some("custom".into()),
                 None,
                 "combined",
-                "logging.protocol.http.access.type"
+                "log.protocol.http.access.type"
             ),
             "combined"
         );
@@ -1529,7 +1740,7 @@ mod tests {
     #[test]
     fn protocol_log_config_reads_file_and_type_and_rejects_unsafe_names() {
         let value: Value = serde_norway::from_str(
-            "logging:\n  protocol:\n    http:\n      access:\n        file: web-access.log\n        type: json\n        rotate: daily\n        keep: 7d\n      error:\n        file: web-error.log\n        type: standard\n",
+            "log:\n  protocol:\n    http:\n      access:\n        file: web-access.log\n        type: json\n        rotate: daily\n        keep: 7d\n      error:\n        file: web-error.log\n        type: standard\n",
         )
         .unwrap();
         let layer = parse_layer(&value);
@@ -1544,10 +1755,134 @@ mod tests {
                 Some("../outside.log".into()),
                 None,
                 "safe.log".into(),
-                "logging.protocol.http.access.file"
+                "log.protocol.http.access.file"
             ),
             "safe.log"
         );
+    }
+
+    #[test]
+    fn legacy_logging_protocol_config_remains_accepted() {
+        let value: Value = serde_norway::from_str(
+            "logging:\n  protocol:\n    http:\n      access:\n        file: legacy-access.log\n",
+        )
+        .unwrap();
+        let layer = parse_layer(&value);
+        assert_eq!(
+            layer.logging_access.file.as_deref(),
+            Some("legacy-access.log")
+        );
+    }
+
+    #[test]
+    fn general_log_config_reads_level_formats_and_compression() {
+        let value: Value = serde_norway::from_str(
+            "log:\n  level: debug\n  rotate: daily\n  keep: 4\n  app:\n    file: events.log\n    type: json\n    compress: true\n  error:\n    file: failures.log\n    type: text\n    compress: false\n",
+        )
+        .unwrap();
+        let layer = parse_layer(&value);
+        assert_eq!(layer.log_level.as_deref(), Some("debug"));
+        assert_eq!(layer.log_rotate.as_deref(), Some("daily"));
+        assert_eq!(layer.log_keep.as_deref(), Some("4"));
+        assert_eq!(layer.app_log.file.as_deref(), Some("events.log"));
+        assert_eq!(layer.app_log.format.as_deref(), Some("json"));
+        assert_eq!(layer.app_log.compress, Some(true));
+        assert_eq!(layer.app_error_log.file.as_deref(), Some("failures.log"));
+        assert_eq!(layer.app_error_log.compress, Some(false));
+    }
+
+    #[test]
+    fn general_log_options_merge_project_over_global_values() {
+        let global = LogStreamLayer {
+            file: Some("global-events.log".to_string()),
+            format: Some("json".to_string()),
+            rotate: Some("daily".to_string()),
+            keep: Some("3".to_string()),
+            compress: Some(true),
+        };
+        let project = LogStreamLayer {
+            file: Some("project-events.log".to_string()),
+            ..Default::default()
+        };
+        let resolved = resolve_log_options(
+            &project,
+            &global,
+            "app.log",
+            "text",
+            "weekly,50MB",
+            "none",
+            "log.app",
+        );
+        assert_eq!(resolved.file, "project-events.log");
+        assert_eq!(resolved.format, "json");
+        assert_eq!(resolved.rotate, "daily");
+        assert_eq!(resolved.keep, "3");
+        assert!(resolved.compress);
+    }
+
+    #[test]
+    fn protocol_log_streams_inherit_global_and_project_rotation_settings() {
+        let dir = unique_dir("protocol-log-rotation");
+        let config_home = unique_dir("protocol-log-rotation-config-home");
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(&config_home).unwrap();
+        let previous_config_home = std::env::var_os("XDG_CONFIG_HOME");
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", &config_home) };
+
+        let overrides = CliOverrides {
+            base_dir: Some(dir.clone()),
+            ..Default::default()
+        };
+        let (global_path, project_path) = config_paths(&overrides);
+        fs::create_dir_all(global_path.parent().unwrap()).unwrap();
+        fs::create_dir_all(project_path.parent().unwrap()).unwrap();
+        fs::write(&global_path, "log:\n  rotate: daily\n  keep: 4\n").unwrap();
+        fs::write(
+            &project_path,
+            "log:\n  rotate: monthly\n  keep: 2\n  protocol:\n    http:\n      access:\n        rotate: hourly\n        keep: forever\n",
+        )
+        .unwrap();
+
+        let project_resolved = load(&overrides, false).unwrap();
+        assert_eq!(project_resolved.logging_access_rotate, "hourly");
+        assert_eq!(project_resolved.logging_access_keep, "forever");
+        assert_eq!(project_resolved.logging_error_rotate, "monthly");
+        assert_eq!(project_resolved.logging_error_keep, "2");
+
+        fs::write(
+            &project_path,
+            "log:\n  protocol:\n    http:\n      access:\n        rotate: hourly\n",
+        )
+        .unwrap();
+        let global_resolved = load(&overrides, false).unwrap();
+        assert_eq!(global_resolved.logging_access_rotate, "hourly");
+        assert_eq!(global_resolved.logging_access_keep, "4");
+        assert_eq!(global_resolved.logging_error_rotate, "daily");
+        assert_eq!(global_resolved.logging_error_keep, "4");
+
+        if let Some(previous_config_home) = previous_config_home {
+            unsafe { std::env::set_var("XDG_CONFIG_HOME", previous_config_home) };
+        } else {
+            unsafe { std::env::remove_var("XDG_CONFIG_HOME") };
+        }
+        fs::remove_dir_all(&dir).ok();
+        fs::remove_dir_all(&config_home).ok();
+    }
+
+    #[test]
+    fn protocol_and_general_log_filenames_must_be_unique() {
+        assert!(log_file_names_unique([
+            "app.log",
+            "error.log",
+            "http-access.log",
+            "http-error.log"
+        ]));
+        assert!(!log_file_names_unique([
+            "app.log",
+            "error.log",
+            "http-access.log",
+            "error.log"
+        ]));
     }
 
     #[test]
@@ -1574,11 +1909,11 @@ mod tests {
             serde_norway::from_str(&fs::read_to_string(&resolved.project_config_path).unwrap())
                 .unwrap();
         assert_eq!(
-            generated["logging"]["protocol"]["http"]["access"]["file"].as_str(),
+            generated["log"]["protocol"]["http"]["access"]["file"].as_str(),
             Some(resolved.logging_access_file.as_str())
         );
         assert_eq!(
-            generated["logging"]["protocol"]["http"]["access"]["type"].as_str(),
+            generated["log"]["protocol"]["http"]["access"]["type"].as_str(),
             Some("combined")
         );
 

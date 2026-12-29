@@ -436,6 +436,8 @@
     },
     "error": {
       "listen_empty": "The listen address must not be empty.",
+      "log_level_invalid": "log.level must be debug, info, warn, or error.",
+      "log_files_not_unique": "Log stream file names must be unique.",
       "tls_fqdn_required": "tls.enabled requires fqdn or --fqdn.",
       "sidecar_port_required": "daemon.sidecar.port is required when sidecar.enabled is true.",
       "sidecar_address_invalid": "daemon.sidecar.address must be an IP address.",
