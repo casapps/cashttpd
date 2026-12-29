@@ -92,7 +92,15 @@ proxy/onion-service testing; cashttpd never starts it automatically.
 
 ## Development image
 
+Compose reads the project identity from `IDEA.md` values. Set those values
+before running either Compose file; `PROJECT_REGISTRY` may override the
+provider-default registry host.
+
 ```bash
+PROJECT_NAME="$(sed -n 's/^project_name:[[:space:]]*//p' IDEA.md | head -n1)"
+PROJECT_ORG="$(sed -n 's/^project_org:[[:space:]]*//p' IDEA.md | head -n1)"
+PROJECT_REGISTRY="${PROJECT_REGISTRY:-ghcr.io}"
+export PROJECT_NAME PROJECT_ORG PROJECT_REGISTRY
 docker compose -f docker/docker-compose.dev.yml up --build
 ```
 

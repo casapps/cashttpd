@@ -40,6 +40,8 @@ Started: 2026-12-27
 - Updated the AWS-LC TLS setup to install the provider once at startup and use its default key-exchange ordering; removed the obsolete `prefer-post-quantum` feature.
 - Updated the Rust terminal dependency stack and refreshed the lockfile and generated third-party license attributions.
 - Implemented the current `log` schema for general application and error streams, HTTP access and error streams, unique safe log filenames, project-over-global settings, and compressed rotated logs. Protocol streams inherit global rotation and retention defaults unless a stream overrides them.
+- Made Compose image references and build arguments follow the declared project identity, and updated interoperability paths and temporary directories to use project variables.
+- Added workflow-policy regression tests for Compose local-build aliases and license text normalization; all five provider configurations use the shared checker and normalizer.
 
 ## Final verification
 
