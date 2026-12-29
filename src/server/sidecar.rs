@@ -800,15 +800,22 @@ mod tests {
         assert_eq!(value["version"], crate::support::version::VERSION);
         assert_eq!(value["uptime"], "42s");
         assert!(value["timestamp"].as_str().unwrap().ends_with('Z'));
+    }
 
+    #[test]
+    fn health_is_degraded_when_proxy_child_is_missing() {
         let mut proxy_snapshot = diagnostics();
-        proxy_snapshot.proxy = Some(crate::server::info::ProxySnapshot {
+        let proxy = crate::server::info::ProxySnapshot {
             kind: "framework".to_string(),
             upstream: "127.0.0.1:3000".to_string(),
             path_prefix: "/".to_string(),
             child_pid: None,
-        });
-        assert_eq!(health_status(&proxy_snapshot), "degraded");
+        };
+        assert!(proxy.child_pid.is_none());
+        proxy_snapshot.proxy = Some(proxy);
+        let status = health_status(&proxy_snapshot);
+        assert_eq!(status, "degraded");
+        assert_eq!(health_http_status(status), StatusCode::OK);
     }
 
     #[test]

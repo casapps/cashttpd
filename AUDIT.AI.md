@@ -42,11 +42,12 @@ Started: 2026-12-27
 - Implemented the current `log` schema for general application and error streams, HTTP access and error streams, unique safe log filenames, project-over-global settings, and compressed rotated logs. Protocol streams inherit global rotation and retention defaults unless a stream overrides them.
 - Made Compose image references and build arguments follow the declared project identity, and updated interoperability paths and temporary directories to use project variables.
 - Added workflow-policy regression tests for Compose local-build aliases and license text normalization; all five provider configurations use the shared checker and normalizer.
+- Changed the Compose health probe to parse `/server/healthz` and assert the full healthy state; added a degradation test that asserts the missing proxy-child cause.
 
 ## Final verification
 
 - `cargo fmt --all --check` and workspace Clippy pass in the Rust toolchain container.
-- `make test` passes all 250 tests, the coverage threshold, HTTP/TLS interop, and shell-completion checks.
+- `make test` passes all 251 tests, the coverage threshold, parsed sidecar health, HTTP/TLS interop, and shell-completion checks.
 - Workspace Clippy passes with all targets and features and warnings denied.
 - `make release` passes Linux, Windows, and macOS artifacts for x86_64 and ARM64, including static-link checks. Both checksum manifests validate all six binaries and `version.txt`.
 - `cargo audit`, `cargo deny`, and `cargo doc --workspace --no-deps` pass. `cargo deny` reports non-fatal duplicate-version and unmatched-allowlist warnings.

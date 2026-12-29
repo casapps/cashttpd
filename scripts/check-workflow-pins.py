@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pathlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -16,6 +17,17 @@ IMAGE_ROOTS = (*ACTION_ROOTS, "docker", ".gitlab-ci.yml", "Jenkinsfile")
 IMAGE_DIGEST = re.compile(r"@sha256:[0-9a-fA-F]{64}$")
 ACTION_SHA = re.compile(r"@[0-9a-fA-F]{40}$")
 ALLOWED_TOOLCHAIN = "casjaysdev/rust:latest"
+
+
+def project_compose_environment() -> dict[str, str]:
+    environment = os.environ.copy()
+    idea = ROOT / "IDEA.md"
+    if idea.is_file():
+        for key in ("project_name", "project_org", "internal_name", "internal_org"):
+            match = re.search(rf"(?m)^{key}:[ \t]*([^\s]+)[ \t]*$", idea.read_text())
+            if match:
+                environment.setdefault(key.upper(), match.group(1))
+    return environment
 
 
 def existing_files(paths: tuple[str, ...]) -> list[pathlib.Path]:
@@ -51,14 +63,22 @@ def compose_image_refs(path: pathlib.Path) -> list[tuple[pathlib.Path, int, str]
         capture_output=True,
         text=True,
         check=False,
+        env=project_compose_environment(),
     )
     if result.returncode != 0:
         raise ValueError(f"Cannot normalize Compose file {path}: {result.stderr.strip()}")
     config = json.loads(result.stdout)
+    services = config.get("services", {}).values()
+    built_images = {
+        service["image"]
+        for service in services
+        if "build" in service and service.get("image")
+    }
     refs: list[tuple[pathlib.Path, int, str]] = []
     for service in config.get("services", {}).values():
-        if "build" not in service and service.get("image"):
-            refs.append((path, 1, service["image"]))
+        image = service.get("image")
+        if "build" not in service and image and image not in built_images:
+            refs.append((path, 1, image))
     return refs
 
 

@@ -1,12 +1,12 @@
 services:
   cashttpd:
-    image: ghcr.io/casapps/cashttpd:latest
+    image: "${PROJECT_REGISTRY:-ghcr.io}/${PROJECT_ORG:?PROJECT_ORG is required}/${PROJECT_NAME:?PROJECT_NAME is required}:latest"
     build:
       context: ..
       dockerfile: docker/Dockerfile
       args:
-        PROJECT_ORG: casapps
-        PROJECT_NAME: cashttpd
+        PROJECT_ORG: ${PROJECT_ORG:?PROJECT_ORG is required}
+        PROJECT_NAME: ${PROJECT_NAME:?PROJECT_NAME is required}
     ports:
       - "127.0.0.1:59123:8080"
     volumes:

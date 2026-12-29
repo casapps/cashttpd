@@ -7,30 +7,30 @@ networks:
 
 services:
   cashttpd-test:
-    image: cashttpd-interop:local
+    image: ${PROJECT_NAME:?PROJECT_NAME is required}-interop:local
     build:
       context: ..
       dockerfile: docker/Dockerfile
       args:
-        PROJECT_ORG: casapps
-        PROJECT_NAME: cashttpd
+        PROJECT_ORG: ${PROJECT_ORG:?PROJECT_ORG is required}
+        PROJECT_NAME: ${PROJECT_NAME:?PROJECT_NAME is required}
     networks:
       - cashttpd-test
     volumes:
       - ../tests/fixtures:/srv/www:ro
       - ../tests/fixtures/sidecar-test.yaml:/tmp/cashttpd-test.yaml:ro
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:59123/"]
+      test: ["CMD", "python3", "-c", "import json, urllib.request; data = json.load(urllib.request.urlopen('http://127.0.0.1:59124/server/healthz', timeout=2)); assert data['status'] == 'healthy'; assert all(data.get(key) for key in ('version', 'uptime', 'timestamp'))"]
     command: ["serve", "--listen", "0.0.0.0", "--port", "59123", "--dir", "/srv/www", "--config", "/tmp/cashttpd-test.yaml"]
 
   cashttpd-tls-test:
-    image: cashttpd-interop:local
+    image: ${PROJECT_NAME:?PROJECT_NAME is required}-interop:local
     build:
       context: ..
       dockerfile: docker/Dockerfile
       args:
-        PROJECT_ORG: casapps
-        PROJECT_NAME: cashttpd
+        PROJECT_ORG: ${PROJECT_ORG:?PROJECT_ORG is required}
+        PROJECT_NAME: ${PROJECT_NAME:?PROJECT_NAME is required}
     networks:
       cashttpd-test:
         ipv4_address: 172.29.254.3
@@ -40,7 +40,7 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - test "$$(stat -c %u /tmp/data/casapps/cashttpd/certs/srv_www/privkey.pem)" = 8877 && test "$$(stat -c %a /tmp/data/casapps/cashttpd/certs/srv_www/privkey.pem)" = 600
+        - test "$$(stat -c %u /tmp/data/${INTERNAL_ORG:?INTERNAL_ORG is required}/${INTERNAL_NAME:?INTERNAL_NAME is required}/certs/srv_www/privkey.pem)" = 8877 && test "$$(stat -c %a /tmp/data/${INTERNAL_ORG:?INTERNAL_ORG is required}/${INTERNAL_NAME:?INTERNAL_NAME is required}/certs/srv_www/privkey.pem)" = 600
       interval: 1s
       timeout: 2s
       retries: 30
@@ -53,8 +53,8 @@ services:
         server_pid=$$!
         (
           sleep 8
-          test "$$(stat -c %u /tmp/data/casapps/cashttpd/certs/srv_www/privkey.pem)" = 8877
-          test "$$(stat -c %a /tmp/data/casapps/cashttpd/certs/srv_www/privkey.pem)" = 600
+          test "$$(stat -c %u /tmp/data/${INTERNAL_ORG:?INTERNAL_ORG is required}/${INTERNAL_NAME:?INTERNAL_NAME is required}/certs/srv_www/privkey.pem)" = 8877
+          test "$$(stat -c %a /tmp/data/${INTERNAL_ORG:?INTERNAL_ORG is required}/${INTERNAL_NAME:?INTERNAL_NAME is required}/certs/srv_www/privkey.pem)" = 600
           kill -HUP "$$server_pid"
         ) &
         wait "$$server_pid"
@@ -71,8 +71,6 @@ services:
       - >-
         curl --fail --silent --show-error http://cashttpd-test:59123/
         | grep -F 'cashttpd smoke-test fixture'
-        && curl --fail --silent --show-error http://cashttpd-test:59124/server/healthz
-        | grep -F '"status":"healthy"'
         && curl --fail --silent --show-error
         -H 'Authorization: Bearer test-prometheus-token'
         http://cashttpd-test:59124/server/metrics/prometheus
@@ -111,13 +109,13 @@ services:
         printf '%s' "$$response" | grep -F 'cashttpd smoke-test fixture'
 
   completion-test:
-    image: cashttpd-interop:local
+    image: ${PROJECT_NAME:?PROJECT_NAME is required}-interop:local
     build:
       context: ..
       dockerfile: docker/Dockerfile
       args:
-        PROJECT_ORG: casapps
-        PROJECT_NAME: cashttpd
+        PROJECT_ORG: ${PROJECT_ORG:?PROJECT_ORG is required}
+        PROJECT_NAME: ${PROJECT_NAME:?PROJECT_NAME is required}
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |

@@ -75,9 +75,11 @@ jobs:
           set -euo pipefail
           PROJECT_NAME="${GITHUB_REPOSITORY##*/}"
           PROJECT_IMAGE="casjaysdev/rust:latest"
-          PROJECT_TMP_DIR="${RUNNER_TEMP:?}/casapps/$PROJECT_NAME"
+          INTERNAL_ORG="$(sed -n 's/^internal_org:[[:space:]]*//p' IDEA.md | head -n1 | tr -d '[:space:]')"
+          INTERNAL_NAME="$(sed -n 's/^internal_name:[[:space:]]*//p' IDEA.md | head -n1 | tr -d '[:space:]')"
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${INTERNAL_ORG:?internal_org is required}/${INTERNAL_NAME:?internal_name is required}"
           mkdir -p "$PROJECT_TMP_DIR/runs"
-          LICENSE_CHECK_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/license-check-XXXXXX")"
+          LICENSE_CHECK_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")"
           trap 'rm -r -- "$LICENSE_CHECK_DIR"' EXIT INT TERM
           docker run --rm --no-healthcheck \
             --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
@@ -92,16 +94,9 @@ jobs:
             -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
             -c 'cargo about generate --all-features about.hbs' > "$LICENSE_CHECK_DIR/LICENSE.generated.md"
           sed -n '/<!-- GENERATED:/,$p' LICENSE.md > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md"
-          # Some upstream crates (e.g. mime_guess) ship an embedded LICENSE
-          # file with CRLF line endings, which cargo-about copies verbatim;
-          # `.gitattributes`' `* text=auto` normalizes CRLF to LF on commit,
-          # so the checked-out committed file never has them. Also remove
-          # trailing whitespace and blank lines because embedded upstream
-          # license files can contain both. Preserve all license text.
-          normalize_license() {
-            tr -d '\r' | awk '{ sub(/[[:space:]]+$/, ""); lines[NR] = $0 } END { while (NR > 0 && lines[NR] == "") NR--; for (i = 1; i <= NR; i++) print lines[i] }'
-          }
-          diff <(normalize_license < "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md") <(normalize_license < "$LICENSE_CHECK_DIR/LICENSE.generated.md")
+          python3 -B scripts/normalize-license.py < "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md" > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md"
+          python3 -B scripts/normalize-license.py < "$LICENSE_CHECK_DIR/LICENSE.generated.md" > "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md"
+          diff "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md" "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md"
 
   build:
     needs: [lint, test]
@@ -172,7 +167,9 @@ jobs:
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
       - name: Verify action SHAs and container image digests
-        run: python3 scripts/check-workflow-pins.py
+        run: python3 -B scripts/check-workflow-pins.py
+      - name: Test CI policy helpers
+        run: python3 -B tests/test_ci_tools.py
 
   vuln-scan:
     needs: detect

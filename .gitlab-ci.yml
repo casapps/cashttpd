@@ -47,9 +47,11 @@ license-compliance:
       set -eu
       PROJECT_NAME="$CI_PROJECT_NAME"
       PROJECT_IMAGE="casjaysdev/rust:latest"
-      PROJECT_TMP_DIR="${TMPDIR:-/tmp}/casapps/$PROJECT_NAME"
+      INTERNAL_ORG="$(sed -n 's/^internal_org:[[:space:]]*//p' IDEA.md | head -n1 | tr -d '[:space:]')"
+      INTERNAL_NAME="$(sed -n 's/^internal_name:[[:space:]]*//p' IDEA.md | head -n1 | tr -d '[:space:]')"
+      PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${INTERNAL_ORG:?internal_org is required}/${INTERNAL_NAME:?internal_name is required}"
       mkdir -p "$PROJECT_TMP_DIR/runs"
-      LICENSE_CHECK_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/license-check-XXXXXX")"
+      LICENSE_CHECK_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")"
       trap 'rm -r -- "$LICENSE_CHECK_DIR"' EXIT INT TERM
       docker run --rm --no-healthcheck \
         --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
@@ -62,13 +64,9 @@ license-compliance:
         --entrypoint sh -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
         -c 'cargo about generate --all-features about.hbs' > "$LICENSE_CHECK_DIR/LICENSE.generated.md"
       sed -n '/<!-- GENERATED:/,$p' LICENSE.md > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md"
-      # Normalize CRLF, trailing whitespace, and trailing blank lines from
-      # embedded upstream license texts before checking generated attribution.
-      normalize_license() {
-        tr -d '\r' | awk '{ sub(/[[:space:]]+$/, ""); lines[NR] = $0 } END { while (NR > 0 && lines[NR] == "") NR--; for (i = 1; i <= NR; i++) print lines[i] }'
-      }
-      normalize_license < "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md" > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md"
-      normalize_license < "$LICENSE_CHECK_DIR/LICENSE.generated.md" > "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md"
+      apk add --no-cache python3
+      python3 -B scripts/normalize-license.py < "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md" > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md"
+      python3 -B scripts/normalize-license.py < "$LICENSE_CHECK_DIR/LICENSE.generated.md" > "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md"
       diff "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md" "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md"
 
 build:
@@ -94,8 +92,9 @@ workflow-policy:
   stage: security
   image: docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
   script:
-    - apk add --no-cache python3
-    - python3 scripts/check-workflow-pins.py
+    - apk add --no-cache python3 docker-cli-compose
+    - python3 -B scripts/check-workflow-pins.py
+    - python3 -B tests/test_ci_tools.py
 
 vuln-scan:
   stage: security

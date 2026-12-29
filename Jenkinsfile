@@ -73,18 +73,17 @@ pipeline {
                         // `sh` uses `/bin/sh`, so compare temporary files.
                         sh '''
                             set -eu
-                            PROJECT_TMP_DIR="/tmp/casapps/${PROJECT_NAME}"
+                            INTERNAL_ORG="$(sed -n 's/^internal_org:[[:space:]]*//p' IDEA.md | head -n1 | tr -d '[:space:]')"
+                            INTERNAL_NAME="$(sed -n 's/^internal_name:[[:space:]]*//p' IDEA.md | head -n1 | tr -d '[:space:]')"
+                            PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${INTERNAL_ORG:?internal_org is required}/${INTERNAL_NAME:?internal_name is required}"
                             mkdir -p "$PROJECT_TMP_DIR/runs"
-                            LICENSE_CHECK_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/license-check-XXXXXX")"
+                            LICENSE_CHECK_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")"
                             trap 'rm -r -- "$LICENSE_CHECK_DIR"' EXIT INT TERM
                             cargo deny check licenses advisories bans sources
                             cargo about generate --all-features about.hbs > "$LICENSE_CHECK_DIR/LICENSE.generated.md"
                             sed -n '/<!-- GENERATED:/,$p' LICENSE.md > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md"
-                            normalize_license() {
-                                tr -d '\r' | awk '{ sub(/[[:space:]]+$/, ""); lines[NR] = $0 } END { while (NR > 0 && lines[NR] == "") NR--; for (i = 1; i <= NR; i++) print lines[i] }'
-                            }
-                            normalize_license < "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md" > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md"
-                            normalize_license < "$LICENSE_CHECK_DIR/LICENSE.generated.md" > "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md"
+                            python3 -B scripts/normalize-license.py < "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md" > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md"
+                            python3 -B scripts/normalize-license.py < "$LICENSE_CHECK_DIR/LICENSE.generated.md" > "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md"
                             diff "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md" "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md"
                         '''
                     }
@@ -115,8 +114,9 @@ pipeline {
                         docker { image 'docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c'; reuseNode true }
                     }
                     steps {
-                        sh 'apk add --no-cache python3'
-                        sh 'python3 scripts/check-workflow-pins.py'
+                        sh 'apk add --no-cache python3 docker-cli-compose'
+                        sh 'python3 -B scripts/check-workflow-pins.py'
+                        sh 'python3 -B tests/test_ci_tools.py'
                     }
                 }
                 stage('Vuln Scan') {
