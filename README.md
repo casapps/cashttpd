@@ -86,19 +86,29 @@ on Linux/BSD, the user theme registry setting on Windows, or the system
 appearance preference on macOS; it falls back to dark when unavailable.
 `CASHTTPD_OUTPUT_COLOR` and `CASHTTPD_OUTPUT_EMOJI` accept the shared
 truthy/falsey values in `AI.md` PART 7. The corresponding config keys are
-`theme`, `output.color`, and `output.emoji`. `NO_COLOR` disables color and
+`theme`, `terminal.color`, and `terminal.emoji`. `NO_COLOR` disables color and
 emoji regardless of config or `--color`. HTTP access and error logs are
-configured independently with `log.protocol.http.access` and
-`log.protocol.http.error`. Each stream accepts a safe basename in `file`,
-a record format in `type`, and independent `rotate` / `keep` policies. Access
-types are `combined`, `common`, `nginx`, or `json`; error types are `standard`
-or `json`. General events and application errors use `log.app` and `log.error`
-with `app.log` and `error.log` defaults. `log.level`, `log.rotate`, and
-`log.keep` set their shared level and rotation defaults; each general stream
-can override its format, filename, rotation, retention, and compression.
+configured independently with `logging.protocol.http.access` and
+`logging.protocol.http.error`. Each stream accepts a safe basename in `file`,
+a record format in `format`, and inherits shared rotation, retention, and
+compression settings unless it overrides rotation. Access formats are
+`combined`, `common`, `nginx`, or `json`; error formats are `standard` or
+`json`. General events and application errors use `logging.app_log` and
+`logging.error_log`, with `app.log` and `error.log` defaults. `logging.level`,
+`logging.rotate`, `logging.retention`, and `logging.compress` define the shared
+policies. General application and error logs use the constant `text` format.
+Rotated files move to `log_dir/old/`; retention accepts a file count,
+duration, or `forever`, and defaults to `0` (delete rotated files at once).
+Configuration files record the AI.md template version. Unknown keys are
+removed with a sibling `.bak` file and an atomic rewrite that keeps comments;
+files without a version or older than the AI.md reset cutoff are recreated
+from defaults because configuration migrations are not supported.
 Protocol files are derived from the served project directory and use
-`combined` access and `standard` error records. An unknown-length streamed
-proxy response is
+`combined` access and `standard` error records. HTTP access records include
+the peer IP, method, sanitized path, status,
+response size, Referer, and User-Agent. Sensitive query values are redacted;
+credentials, cookies, bodies, and arbitrary headers are excluded. TUI
+diagnostics use redacted request snapshots. An unknown-length streamed proxy response is
 passed through uncompressed and marked with
 `X-Cashttpd-Compression: skipped-unknown-length`. See `cashttpd serve --help`
 for the available server options. `daemon.shutdown_timeout` controls how many
@@ -214,3 +224,7 @@ curl -v http://172.17.0.1:59123/
 ## License
 
 MIT — see [LICENSE.md](LICENSE.md).
+
+## Original content
+
+The shipped default configuration and locale catalogs are project-owned content created for this project.

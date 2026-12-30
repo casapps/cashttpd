@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import pathlib
-import subprocess
 import unittest
-from unittest import mock
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -24,33 +22,53 @@ NORMALIZER_SPEC.loader.exec_module(NORMALIZER)
 
 
 class WorkflowPolicyTests(unittest.TestCase):
-    @mock.patch.object(check_workflow_pins.subprocess, "run")
-    def test_compose_skips_alias_of_built_image_and_keeps_external_image(self, run):
-        run.return_value = subprocess.CompletedProcess(
-            args=[],
-            returncode=0,
-            stdout=(
-                '{"services": {'
-                '"builder": {"build": {}, "image": "local/app:test"},'
-                '"alias": {"image": "local/app:test"},'
-                '"external": {"image": "redis@sha256:' + "a" * 64 + '"}'
-                '}}'
-            ),
-            stderr="",
-        )
-
-        refs = check_workflow_pins.compose_image_refs(ROOT / "docker-compose.yml")
-
-        self.assertEqual([item[2] for item in refs], ["redis@sha256:" + "a" * 64])
-
-    def test_compose_normalization_failure_is_an_error(self):
-        with mock.patch.object(
-            check_workflow_pins.subprocess,
-            "run",
-            return_value=subprocess.CompletedProcess([], 1, "", "invalid compose"),
+    def test_exempt_images_match_only_the_declared_forms(self):
+        for reference in (
+            "casjaysdev/rust", "casjaysdev/rust:latest", "python:slim",
+            "node:slim", "debian:stable-slim",
         ):
-            with self.assertRaisesRegex(ValueError, "Cannot normalize Compose file"):
-                check_workflow_pins.compose_image_refs(ROOT / "docker-compose.yml")
+            with self.subTest(reference=reference):
+                self.assertTrue(check_workflow_pins.IMAGE_EXEMPTION.fullmatch(reference))
+        for reference in ("python:latest", "casjaysdev/rust:stable", "redis"):
+            with self.subTest(reference=reference):
+                self.assertFalse(check_workflow_pins.IMAGE_EXEMPTION.fullmatch(reference))
+
+    def test_digest_references_are_pinned_and_dynamic_refs_are_rejected(self):
+        pinned = "redis@sha256:" + "a" * 64
+        self.assertTrue(check_workflow_pins.IMAGE_DIGEST.search(pinned))
+        self.assertFalse(check_workflow_pins.IMAGE_DIGEST.search("${IMAGE}"))
+
+    def test_image_roots_exclude_dockerfiles_and_compose(self):
+        self.assertEqual(check_workflow_pins.IMAGE_ROOTS,
+                         (".github", ".gitea", ".forgejo", ".gitlab-ci.yml", "Jenkinsfile"))
+
+
+class ContainerWorkspaceOwnershipTests(unittest.TestCase):
+    def test_action_workflows_clean_uploaded_staging_directories(self):
+        for provider in (".github", ".gitea", ".forgejo"):
+            for workflow in ("ci.yml", "release.yml"):
+                path = ROOT / provider / "workflows" / workflow
+                with self.subTest(path=path):
+                    source = path.read_text()
+                    self.assertIn("if: always()", source)
+                    self.assertIn("rm -r -- binaries", source)
+
+    def test_gitlab_release_jobs_restore_or_remove_workspace_outputs(self):
+        source = (ROOT / ".gitlab-ci.yml").read_text()
+        build_job = source.split("release-build:", 1)[1].split("release-sbom:", 1)[0]
+        sbom_job = source.split("release-sbom:", 1)[1].split(".publish-image:", 1)[0]
+        self.assertIn("trap restore_workspace_ownership EXIT", build_job)
+        self.assertIn('chown -R "$workspace_owner" -- binaries', build_job)
+        self.assertIn("trap restore_workspace_files EXIT", sbom_job)
+        self.assertIn('chown -R "$workspace_owner" -- binaries', sbom_job)
+        self.assertIn("rm -- bom.cdx.json", sbom_job)
+
+    def test_jenkins_release_stages_restore_workspace_ownership(self):
+        source = (ROOT / "Jenkinsfile").read_text()
+        self.assertIn("post {\n                                    always {", source)
+        self.assertIn('chown "$workspace_owner" -- binaries', source)
+        self.assertIn('chown -R "$workspace_owner" -- binaries', source)
+        self.assertIn("rm -- bom.cdx.json", source)
 
 
 class LicenseNormalizationTests(unittest.TestCase):

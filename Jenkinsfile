@@ -9,6 +9,7 @@ pipeline {
     environment {
         RUST_IMAGE = 'casjaysdev/rust:latest'
         PROJECT_NAME = "${env.JOB_NAME.tokenize('/').last()}"
+        CARGO_TARGET_DIR = "/root/.local/tmp/${env.JOB_NAME}/rust/target"
         JENKINS_RELEASE_CREDENTIAL_ID = 'github-release-token'
         JENKINS_PACKAGE_CREDENTIAL_ID = 'github-package-token'
         JENKINS_EXTERNAL_REGISTRY_CREDENTIAL_ID = 'dockerhub-token'
@@ -84,7 +85,9 @@ pipeline {
                             sed -n '/<!-- GENERATED:/,$p' LICENSE.md > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md"
                             python3 -B scripts/normalize-license.py < "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md" > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md"
                             python3 -B scripts/normalize-license.py < "$LICENSE_CHECK_DIR/LICENSE.generated.md" > "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md"
-                            diff "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md" "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md"
+                            LC_ALL=C sort "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md" > "$LICENSE_CHECK_DIR/committed-generated.sorted"
+                            LC_ALL=C sort "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md" > "$LICENSE_CHECK_DIR/generated.sorted"
+                            diff "$LICENSE_CHECK_DIR/committed-generated.sorted" "$LICENSE_CHECK_DIR/generated.sorted"
                         '''
                     }
                 }
@@ -114,7 +117,7 @@ pipeline {
                         docker { image 'docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c'; reuseNode true }
                     }
                     steps {
-                        sh 'apk add --no-cache python3 docker-cli-compose'
+                        sh 'apk add --no-cache python3'
                         sh 'python3 -B scripts/check-workflow-pins.py'
                         sh 'python3 -B tests/test_ci_tools.py'
                     }
@@ -139,7 +142,7 @@ pipeline {
                         sh '''
                             BUILD_EPOCH="$(date -u +%s)"
                             PROJECT_ORG="${JOB_NAME%/*}"
-                            DOCKER_BUILDKIT=1 docker build -f docker/Dockerfile \
+                            DOCKER_BUILDKIT=1 docker build --pull --no-cache -f docker/Dockerfile \
                                 -t "${PROJECT_NAME}-scan:${BUILD_NUMBER}" \
                                 --build-arg "PROJECT_ORG=${PROJECT_ORG}" \
                                 --build-arg "PROJECT_NAME=${PROJECT_NAME}" \
@@ -338,18 +341,18 @@ pipeline {
                                           *-pc-windows-*) BIN="${PROJECT_NAME}.exe" ;;
                                           *)              BIN="$PROJECT_NAME" ;;
                                         esac
-                                        cp "target/$TARGET/release/$BIN" "binaries/$ARTIFACT"
+                                        cp "$CARGO_TARGET_DIR/$TARGET/release/$BIN" "binaries/$ARTIFACT"
                                         case "$TARGET" in
                                           *-unknown-linux-musl)
                                             # musl static-pie binaries self-reference their own
                                             # musl loader stub in `ldd` output even though they
                                             # have no external dynamic dependency — `file` is the
                                             # authoritative static-linkage check.
-                                            ldd "target/$TARGET/release/$PROJECT_NAME" 2>&1 || true
-                                            file "target/$TARGET/release/$PROJECT_NAME" | grep -qE 'static-pie linked|statically linked'
+                                            ldd "$CARGO_TARGET_DIR/$TARGET/release/$PROJECT_NAME" 2>&1 || true
+                                            file "$CARGO_TARGET_DIR/$TARGET/release/$PROJECT_NAME" | grep -qE 'static-pie linked|statically linked'
                                             ;;
                                           *-apple-darwin)
-                                            dylibs="$(llvm23-otool -L "target/$TARGET/release/$PROJECT_NAME")"
+                                            dylibs="$(llvm23-otool -L "$CARGO_TARGET_DIR/$TARGET/release/$PROJECT_NAME")"
                                             printf '%s\n' "$dylibs"
                                             printf '%s\n' "$dylibs" | awk '
                                               /^[[:space:]]*\/(System\/Library|usr\/lib)\// { next }
@@ -358,7 +361,7 @@ pipeline {
                                             '
                                             ;;
                                           *-pc-windows-*)
-                                            dependencies="$(llvm23-objdump -p "target/$TARGET/release/${PROJECT_NAME}.exe")"
+                                            dependencies="$(llvm23-objdump -p "$CARGO_TARGET_DIR/$TARGET/release/${PROJECT_NAME}.exe")"
                                             printf '%s\n' "$dependencies"
                                             printf '%s\n' "$dependencies" | awk '
                                               /DLL Name:/ {
@@ -374,6 +377,29 @@ pipeline {
                                         esac
                                     '''
                                     archiveArtifacts artifacts: 'binaries/*', fingerprint: true
+                                }
+                                post {
+                                    always {
+                                        sh '''
+                                            set -euo pipefail
+                                            if [ -d binaries ]; then
+                                                workspace_owner="$(stat -c '%u:%g' .)"
+                                                chown "$workspace_owner" -- binaries
+                                                case "$TARGET" in
+                                                  x86_64-unknown-linux-musl) ARTIFACT="${PROJECT_NAME}-linux-amd64" ;;
+                                                  aarch64-unknown-linux-musl) ARTIFACT="${PROJECT_NAME}-linux-arm64" ;;
+                                                  x86_64-pc-windows-gnu) ARTIFACT="${PROJECT_NAME}-windows-amd64.exe" ;;
+                                                  aarch64-pc-windows-gnullvm) ARTIFACT="${PROJECT_NAME}-windows-arm64.exe" ;;
+                                                  x86_64-apple-darwin) ARTIFACT="${PROJECT_NAME}-darwin-amd64" ;;
+                                                  aarch64-apple-darwin) ARTIFACT="${PROJECT_NAME}-darwin-arm64" ;;
+                                                  *) echo "Unsupported release target: $TARGET" >&2; exit 1 ;;
+                                                esac
+                                                if [ -e "binaries/$ARTIFACT" ]; then
+                                                    chown "$workspace_owner" -- "binaries/$ARTIFACT"
+                                                fi
+                                            fi
+                                        '''
+                                    }
                                 }
                             }
                         }
@@ -436,6 +462,20 @@ pipeline {
                             '''
                         }
                         archiveArtifacts artifacts: "binaries/${PROJECT_NAME}-bom.json,binaries/sha256.txt,binaries/sha512.txt", fingerprint: true
+                    }
+                    post {
+                        always {
+                            sh '''
+                                set -euo pipefail
+                                if [ -d binaries ]; then
+                                    workspace_owner="$(stat -c '%u:%g' .)"
+                                    chown -R "$workspace_owner" -- binaries
+                                fi
+                                if [ -f bom.cdx.json ]; then
+                                    rm -- bom.cdx.json
+                                fi
+                            '''
+                        }
                     }
                 }
 

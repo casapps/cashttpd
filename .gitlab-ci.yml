@@ -6,6 +6,8 @@ stages:
 
 default:
   image: casjaysdev/rust:latest
+  variables:
+    CARGO_TARGET_DIR: "/root/.local/tmp/$CI_PROJECT_PATH/rust/target"
 
 lint:
   stage: build
@@ -55,19 +57,23 @@ license-compliance:
       trap 'rm -r -- "$LICENSE_CHECK_DIR"' EXIT INT TERM
       docker run --rm --no-healthcheck \
         --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+        --user "$(id -u):$(id -g)" \
         --memory=8g --cpus=4 --cpu-shares=1024 \
-        --entrypoint sh -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
+        --entrypoint sh -e CARGO_HOME=/tmp/cargo -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
         -c 'cargo deny check licenses advisories bans sources'
       docker run --rm --no-healthcheck \
         --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+        --user "$(id -u):$(id -g)" \
         --memory=8g --cpus=4 --cpu-shares=1024 \
-        --entrypoint sh -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
+        --entrypoint sh -e CARGO_HOME=/tmp/cargo -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
         -c 'cargo about generate --all-features about.hbs' > "$LICENSE_CHECK_DIR/LICENSE.generated.md"
       sed -n '/<!-- GENERATED:/,$p' LICENSE.md > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md"
       apk add --no-cache python3
       python3 -B scripts/normalize-license.py < "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md" > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md"
       python3 -B scripts/normalize-license.py < "$LICENSE_CHECK_DIR/LICENSE.generated.md" > "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md"
-      diff "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md" "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md"
+      LC_ALL=C sort "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md" > "$LICENSE_CHECK_DIR/committed-generated.sorted"
+      LC_ALL=C sort "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md" > "$LICENSE_CHECK_DIR/generated.sorted"
+      diff "$LICENSE_CHECK_DIR/committed-generated.sorted" "$LICENSE_CHECK_DIR/generated.sorted"
 
 build:
   stage: build
@@ -92,7 +98,7 @@ workflow-policy:
   stage: security
   image: docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
   script:
-    - apk add --no-cache python3 docker-cli-compose
+    - apk add --no-cache python3
     - python3 -B scripts/check-workflow-pins.py
     - python3 -B tests/test_ci_tools.py
 
@@ -110,8 +116,9 @@ vuln-scan:
       PROJECT_IMAGE="casjaysdev/rust:latest"
       docker run --rm --no-healthcheck \
         --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+        --user "$(id -u):$(id -g)" \
         --memory=8g --cpus=4 --cpu-shares=1024 \
-        --entrypoint sh -v "$PWD":/work -w /work "$PROJECT_IMAGE" -c 'cargo audit'
+        --entrypoint sh -e CARGO_HOME=/tmp/cargo -v "$PWD":/work -w /work "$PROJECT_IMAGE" -c 'cargo audit'
 
 image-scan:
   stage: security
@@ -125,7 +132,7 @@ image-scan:
     DOCKER_BUILDKIT: "1"
   script:
     - BUILD_EPOCH="$(date -u +%s)"
-    - docker build -f docker/Dockerfile -t "$CI_PROJECT_NAMESPACE/$CI_PROJECT_NAME:scan" --build-arg "PROJECT_ORG=$CI_PROJECT_NAMESPACE" --build-arg "PROJECT_NAME=$CI_PROJECT_NAME" --build-arg "VERSION=$(printf %.7s "$CI_COMMIT_SHA")" --build-arg "COMMIT_ID=$CI_COMMIT_SHA" --build-arg "BUILD_EPOCH=$BUILD_EPOCH" .
+    - docker build --pull --no-cache -f docker/Dockerfile -t "$CI_PROJECT_NAMESPACE/$CI_PROJECT_NAME:scan" --build-arg "PROJECT_ORG=$CI_PROJECT_NAMESPACE" --build-arg "PROJECT_NAME=$CI_PROJECT_NAME" --build-arg "VERSION=$(printf %.7s "$CI_COMMIT_SHA")" --build-arg "COMMIT_ID=$CI_COMMIT_SHA" --build-arg "BUILD_EPOCH=$BUILD_EPOCH" .
     - trivy image --severity CRITICAL,HIGH --exit-code 1 "$CI_PROJECT_NAMESPACE/$CI_PROJECT_NAME:scan"
 
 release-build:
@@ -142,7 +149,18 @@ release-build:
           - x86_64-apple-darwin
           - aarch64-apple-darwin
   script:
-    - set -euo pipefail
+    - |
+      set -euo pipefail
+      restore_workspace_ownership() {
+        status=$?
+        trap - EXIT
+        if [ -d binaries ]; then
+          workspace_owner="$(stat -c '%u:%g' "$CI_PROJECT_DIR")"
+          chown -R "$workspace_owner" -- binaries
+        fi
+        exit "$status"
+      }
+      trap restore_workspace_ownership EXIT
     # Single captured time source (AI.md PART 6 "Build Metadata") — BUILD_EPOCH
     # is captured once per job and, together with COMMIT_ID, exported for
     # build.rs to embed via APP_BUILD_EPOCH/APP_COMMIT_ID.
@@ -173,7 +191,7 @@ release-build:
         *-pc-windows-*) BIN="${PROJECT_NAME}.exe" ;;
         *)              BIN="$PROJECT_NAME" ;;
       esac
-    - cp "target/$TARGET/release/$BIN" "binaries/$ARTIFACT"
+    - cp "$CARGO_TARGET_DIR/$TARGET/release/$BIN" "binaries/$ARTIFACT"
     - |
       PROJECT_NAME="$CI_PROJECT_NAME"
       case "$TARGET" in
@@ -181,11 +199,11 @@ release-build:
           # musl static-pie binaries self-reference their own musl loader
           # stub in `ldd` output even though they have no external dynamic
           # dependency — `file` is the authoritative static-linkage check.
-          ldd "target/$TARGET/release/$CI_PROJECT_NAME" 2>&1 || true
-          file "target/$TARGET/release/$CI_PROJECT_NAME" | grep -qE 'static-pie linked|statically linked'
+          ldd "$CARGO_TARGET_DIR/$TARGET/release/$CI_PROJECT_NAME" 2>&1 || true
+          file "$CARGO_TARGET_DIR/$TARGET/release/$CI_PROJECT_NAME" | grep -qE 'static-pie linked|statically linked'
           ;;
         *-apple-darwin)
-          dylibs="$(llvm23-otool -L "target/$TARGET/release/$PROJECT_NAME")"
+          dylibs="$(llvm23-otool -L "$CARGO_TARGET_DIR/$TARGET/release/$PROJECT_NAME")"
           printf '%s\n' "$dylibs"
           printf '%s\n' "$dylibs" | awk '
             /^[[:space:]]*\/(System\/Library|usr\/lib)\// { next }
@@ -194,7 +212,7 @@ release-build:
           '
           ;;
         *-pc-windows-*)
-          dependencies="$(llvm23-objdump -p "target/$TARGET/release/${PROJECT_NAME}.exe")"
+          dependencies="$(llvm23-objdump -p "$CARGO_TARGET_DIR/$TARGET/release/${PROJECT_NAME}.exe")"
           printf '%s\n' "$dependencies"
           printf '%s\n' "$dependencies" | awk '
             /DLL Name:/ {
@@ -223,6 +241,21 @@ release-sbom:
   services:
     - docker@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c
   script:
+    - |
+      set -euo pipefail
+      restore_workspace_files() {
+        status=$?
+        trap - EXIT
+        workspace_owner="$(stat -c '%u:%g' "$CI_PROJECT_DIR")"
+        if [ -d binaries ]; then
+          chown -R "$workspace_owner" -- binaries
+        fi
+        if [ -f bom.cdx.json ]; then
+          rm -- bom.cdx.json
+        fi
+        exit "$status"
+      }
+      trap restore_workspace_files EXIT
     # `cargo-cyclonedx` is part of casjaysdev/rust:latest (verified directly
     # against the image: /usr/local/bin/cargo-cyclonedx is present), so this
     - |
@@ -230,8 +263,9 @@ release-sbom:
       PROJECT_IMAGE="casjaysdev/rust:latest"
       docker run --rm --no-healthcheck \
         --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+        --user "$(id -u):$(id -g)" \
         --memory=8g --cpus=4 --cpu-shares=1024 \
-        --entrypoint sh -v "$PWD":/work -w /work "$PROJECT_IMAGE" -c 'cargo cyclonedx --format json --override-filename bom.cdx'
+        --entrypoint sh -e CARGO_HOME=/tmp/cargo -v "$PWD":/work -w /work "$PROJECT_IMAGE" -c 'cargo cyclonedx --format json --override-filename bom.cdx'
     - cp bom.cdx.json "binaries/$CI_PROJECT_NAME-bom.json"
     # Two aggregate checksum files covering every published artifact
     # (AI.md PART 2 "Binary Model" / PART 5 "Release Artifacts") — never

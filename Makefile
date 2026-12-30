@@ -22,6 +22,7 @@ SOURCE_URL        := $(shell git remote get-url origin | sed -E 's#^git@([^:]+):
 
 CARGO_DOCKER := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthcheck \
 	--name "$(PROJECT_NAME)-$$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+	--user "$(shell id -u):$(shell id -g)" \
 	--memory=$(DOCKER_MEM) --cpus=$(DOCKER_CPUS) --cpu-shares=$(DOCKER_CPU_SHARES) \
 	-v "$(PWD):/app" -v "$(PROJECT_TMP_DIR):$(PROJECT_TMP_DIR)" \
 	-v "$(CARGO_CACHE)/registry:/usr/local/share/cargo/registry" \

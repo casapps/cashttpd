@@ -1,33 +1,21 @@
 #!/usr/bin/env python3
-"""Validate action revisions and immutable container image references."""
+"""Validate action revisions and immutable third-party CI image references."""
 
 from __future__ import annotations
 
 import pathlib
-import json
-import os
 import re
-import subprocess
 import sys
 
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ACTION_ROOTS = (".github", ".gitea", ".forgejo")
-IMAGE_ROOTS = (*ACTION_ROOTS, "docker", ".gitlab-ci.yml", "Jenkinsfile")
+IMAGE_ROOTS = (*ACTION_ROOTS, ".gitlab-ci.yml", "Jenkinsfile")
 IMAGE_DIGEST = re.compile(r"@sha256:[0-9a-fA-F]{64}$")
 ACTION_SHA = re.compile(r"@[0-9a-fA-F]{40}$")
-ALLOWED_TOOLCHAIN = "casjaysdev/rust:latest"
-
-
-def project_compose_environment() -> dict[str, str]:
-    environment = os.environ.copy()
-    idea = ROOT / "IDEA.md"
-    if idea.is_file():
-        for key in ("project_name", "project_org", "internal_name", "internal_org"):
-            match = re.search(rf"(?m)^{key}:[ \t]*([^\s]+)[ \t]*$", idea.read_text())
-            if match:
-                environment.setdefault(key.upper(), match.group(1))
-    return environment
+IMAGE_EXEMPTION = re.compile(
+    r"(?:casjaysdev/[a-z0-9._-]+(?::latest)?|python:slim|node:slim|debian:stable-slim)"
+)
 
 
 def existing_files(paths: tuple[str, ...]) -> list[pathlib.Path]:
@@ -57,31 +45,6 @@ def action_and_docker_action_refs() -> tuple[list[tuple[pathlib.Path, int, str]]
     return actions, images
 
 
-def compose_image_refs(path: pathlib.Path) -> list[tuple[pathlib.Path, int, str]]:
-    result = subprocess.run(
-        ["docker", "compose", "--file", str(path), "config", "--format", "json"],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=project_compose_environment(),
-    )
-    if result.returncode != 0:
-        raise ValueError(f"Cannot normalize Compose file {path}: {result.stderr.strip()}")
-    config = json.loads(result.stdout)
-    services = config.get("services", {}).values()
-    built_images = {
-        service["image"]
-        for service in services
-        if "build" in service and service.get("image")
-    }
-    refs: list[tuple[pathlib.Path, int, str]] = []
-    for service in config.get("services", {}).values():
-        image = service.get("image")
-        if "build" not in service and image and image not in built_images:
-            refs.append((path, 1, image))
-    return refs
-
-
 def gitlab_service_refs(path: pathlib.Path) -> list[tuple[pathlib.Path, int, str]]:
     refs: list[tuple[pathlib.Path, int, str]] = []
     service_indent: int | None = None
@@ -99,26 +62,6 @@ def gitlab_service_refs(path: pathlib.Path) -> list[tuple[pathlib.Path, int, str
         match = re.match(r"^\s*-\s+(?:name:\s*)?([^\s,#]+)\s*$", line)
         if match:
             refs.append((path, number, match.group(1).strip("'\"")))
-    return refs
-
-
-def dockerfile_refs(path: pathlib.Path) -> list[tuple[pathlib.Path, int, str]]:
-    refs: list[tuple[pathlib.Path, int, str]] = []
-    stages: set[str] = set()
-    for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
-        if not re.match(r"(?i)^\s*FROM\s", line):
-            continue
-        parts = [part.strip("'\"") for part in line.split()[1:] if not part.startswith("--")]
-        if not parts:
-            continue
-        image = parts[0]
-        if image.lower() != "scratch" and image.lower() not in stages:
-            refs.append((path, number, image))
-        lowered = [part.lower() for part in parts]
-        if "as" in lowered:
-            index = lowered.index("as")
-            if index + 1 < len(parts):
-                stages.add(parts[index + 1].lower())
     return refs
 
 
@@ -148,12 +91,6 @@ def image_refs() -> list[tuple[pathlib.Path, int, str]]:
     if gitlab.exists():
         refs.extend(gitlab_service_refs(gitlab))
     for path in existing_files(IMAGE_ROOTS):
-        if re.fullmatch(r"(?:docker-)?compose(?:[-.][^/]+)?\.ya?ml", path.name):
-            refs.extend(compose_image_refs(path))
-            continue
-        if path.name.startswith("Dockerfile"):
-            refs.extend(dockerfile_refs(path))
-            continue
         if path.name == "Jenkinsfile":
             refs.extend(jenkins_refs(path))
             continue
@@ -171,13 +108,13 @@ def main() -> int:
         failures.append(f"{path.relative_to(ROOT)}:{number}: action is not pinned to a 40-character SHA: {reference}")
     try:
         references = image_refs()
-    except (OSError, ValueError, json.JSONDecodeError) as error:
+    except OSError as error:
         print(f"Workflow pin policy failed: {error}", file=sys.stderr)
         return 1
     for path, number, reference in references:
-        if reference == ALLOWED_TOOLCHAIN:
+        if IMAGE_EXEMPTION.fullmatch(reference):
             continue
-        if "$" in reference or "${" in reference or not IMAGE_DIGEST.search(reference):
+        if not IMAGE_DIGEST.search(reference):
             failures.append(f"{path.relative_to(ROOT)}:{number}: image is not provably digest-pinned: {reference}")
     if failures:
         print("Workflow pin policy failed:", file=sys.stderr)

@@ -1345,7 +1345,7 @@ mod tests {
             404,
             Some("/index.html".to_string()),
         );
-        let opts = crate::server::tests::test_opts(std::env::temp_dir());
+        let opts = crate::server::tests::test_opts(crate::common::test_support::root());
         let snapshot = stats.snapshot(&opts, None);
         let lines = diagnostics_lines(&snapshot).join("\n");
         assert!(lines.contains("Total requests: 2"));

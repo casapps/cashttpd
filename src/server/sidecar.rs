@@ -915,14 +915,7 @@ mod tests {
 
     #[test]
     fn generated_service_tokens_are_distinct_and_private() {
-        let directory = std::env::temp_dir().join("casapps/cashttpd").join(format!(
-            "sidecar-token-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let directory = crate::common::test_support::unique_dir("sidecar-token");
         fs_create_private_dir(&directory).unwrap();
         let paths: Vec<PathBuf> = SERVICES
             .iter()

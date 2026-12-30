@@ -363,7 +363,7 @@
       "listener_not_created": "Sidecar-Listener wurde trotz Aktivierung nicht erstellt",
       "listener_missing": "Sidecar-Listener fehlt trotz Aktivierung"
     },
-    "connection_error": "Verbindungsfehler von {address}: {error}",
+    "connection_error": "Verbindungsfehler: {error}",
     "accept_error": "Fehler beim Annehmen der Verbindung: {error}",
     "shutdown": {
       "timeout": "Zeitüberschreitung beim geordneten Herunterfahren; aktive Verbindungen werden abgebrochen",
@@ -423,7 +423,7 @@
         "other": "Fehler"
       }
     },
-    "request_error": "Anfrage von {address} fehlgeschlagen: {error}"
+    "request_error": "Anfrage fehlgeschlagen: {error}"
   },
   "common": {
     "enabled": "aktiviert",

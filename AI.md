@@ -1,4 +1,4 @@
-# {PROJECT_NAME} RUST APPLICATION Specification
+# {PROJECT_NAME} RUST APPLICATION Specification - 0.0.202612301451
 
 **Name**: {project_name}
 
@@ -1587,10 +1587,16 @@ All machine-dependent settings MUST be detected at runtime on the target machine
 - Support config file + environment variable + CLI override layering
 - CLI override wins over env; env wins over config; config wins over defaults
 - Secrets must not be stored in world-readable files
+- **Unknown keys are removed:** a key neither this specification nor IDEA.md defines is deleted from the config file when it is loaded, with a `.bak` copy beside it, an atomic rewrite and kept comments
+- **No migrations:** there is no legacy key name, renamed-file upgrade or schema conversion, and none is added until the user declares that migrations start at a named specification version. The application records the `%Y%m%d%H%M` of this specification's title line as `template_version` in its config file; at start, a config or database whose recorded value is missing or older than the reset cutoff `202612301451` is recreated with defaults, with one WARN naming both versions
 
 ## Logging & Log Rotation
 
-Applications write general application events to `app.log` and general application errors to `error.log` in the platform log directory. Implemented protocol services add separate logs under that directory using the "Protocol Logging" contract below. Rotation is built in — no external logrotate needed; this template defines the `rotate`/`keep` schema.
+Applications write general application events to `app.log` and general application errors to `error.log` in the platform log directory. Implemented protocol services add separate logs under that directory using the "Protocol Logging" contract below. Rotation is built in — no external logrotate needed; this template defines the `rotate`/`retention` schema. Rotated files move to `{log_dir}/old/`; the live files stay in `{log_dir}`, and the application creates the folder when missing.
+
+### Value Formats
+
+Case never matters for units. A size is a whole number and `KB`, `MB`, `GB` (or `K`, `M`, `G`); a duration is a whole number and `s`, `m` (minutes), `h`, `d`, `w`, `mo` (months) or `y`. A bare rotation size is megabytes; a bare retention number is a count of files.
 
 ### Rotation Options
 
@@ -1609,56 +1615,49 @@ Applications write general application events to `app.log` and general applicati
 
 | Option | Description |
 |--------|-------------|
-| `none` | Do not keep old logs (delete after rotation) |
+| `0` | Keep no old logs: a rotated file is deleted at once (default) |
 | `N` | Keep N old log files |
-| `Nd` | Keep logs for N days |
-| `Nw` | Keep logs for N weeks |
-| `Nm` | Keep logs for N months |
+| `Nd`, `Nw`, `Nmo`, `Ny` | Keep logs for that long |
 | `forever` | Keep forever (no automatic deletion) |
 
 ### Configuration
 
 ```yaml
-log:
+logging:
   # Global log level: debug, info, warn, error
   level: warn
   # Rotation policy for every log
   rotate: weekly,50MB
   # Rotated files to keep
-  keep: none
+  retention: 0
+  # Gzip rotated files; live files are never compressed
+  compress: true
 
-  # Each log type (log.app, log.error) has these options:
-  #   file: name of log file
-  #   type: output format (text, json)
-  #   rotate: rotation policy of that log, overriding log.rotate
-  #   compress: compress rotated logs (only useful when keep is not none)
-
-  app:
+  # Each log accepts file and rotate (its own policy, overriding logging.rotate)
+  app_log:
     file: app.log
-    type: text
-    compress: false
 
-  error:
+  error_log:
     file: error.log
-    type: text
-    compress: false
 
   protocol:
     "{service_id}":
       "{log_id}":
         file: "{service_conventional_filename}"
-        type: "{service_format}"
+        format: "{service_format}"
 ```
+
+The line format of `app.log` and `error.log` (`text` or `json`, default `text`) is a project-defined value: a constant in code, stated in IDEA.md `## Business logic` when it differs, never a key.
 
 ### Defaults
 
-| Log Type | Rotation | Keep |
-|----------|----------|------|
-| app.log | weekly,50MB | none |
-| error.log | weekly,50MB | none |
+| Log | Rotation | Retention |
+|-----|----------|-----------|
+| app.log | weekly,50MB | 0 |
+| error.log | weekly,50MB | 0 |
 
 - `weekly,50MB` = rotate on weekly OR 50MB, whichever comes first
-- `keep: none` = do not retain old logs (default) — deleted immediately after rotation
+- `logging.retention: 0` (default) keeps no old logs: a rotated file is deleted at once
 
 ## Boolean Handling
 
@@ -1761,7 +1760,7 @@ When adding or changing user-facing copy, update every locale catalog in the sam
 
 ## NO_COLOR Support
 
-When `NO_COLOR` is set and non-empty, disable all ANSI color and emoji output: plain text, and nothing overrides it, not `--color=on` and not `output.color`/`output.emoji`. `TERM=dumb` still blocks configured color; while `NO_COLOR` is unset, only `--color=on` overrides it. `--color` takes `auto` or any truthy/falsey value (`on`/`off`, `yes`/`no`, `1`/`0`), as `--color=value` or `--color value`. `--color=off` always wins. If the TUI depends on richer formatting, fall back to CLI/plain output instead of forcing a degraded pseudo-TUI.
+When `NO_COLOR` is set and non-empty, disable all ANSI color and emoji output: plain text, and nothing overrides it, not `--color=on` and not `terminal.color`/`terminal.emoji`. `TERM=dumb` still blocks configured color; while `NO_COLOR` is unset, only `--color=on` overrides it. `--color` takes `auto` or any truthy/falsey value (`on`/`off`, `yes`/`no`, `1`/`0`), as `--color=value` or `--color value`. `--color=off` always wins. If the TUI depends on richer formatting, fall back to CLI/plain output instead of forcing a degraded pseudo-TUI.
 
 | Condition | GUI | TUI | CLI |
 |-----------|-----|-----|-----|
@@ -1791,8 +1790,8 @@ pub fn color_enabled(force_color: Option<bool>) -> bool {
         return forced;
     }
     if let Some(cfg) = get_config() {
-        if cfg.output.color_set {
-            return cfg.output.color;
+        if cfg.terminal.color_set {
+            return cfg.terminal.color;
         }
     }
     if std::env::var("NO_COLOR").map(|v| !v.is_empty()).unwrap_or(false) {
@@ -1995,7 +1994,7 @@ docker run --rm \
 - GUI/TUI smoke tests are required when those surfaces exist
 - Snapshot/golden tests are allowed for stable text output and rendering state, but must be intentionally reviewed
 - Fixes must include a test when the behavior is testable
-- Timestamp and Unix-time conversion tests MUST use 64-bit values and cover epoch seconds `2147483647`, `2147483648`, `2208988800`, and `253402300799`; verify parsing, formatting, and serialization preserve each value. These unit tests run in the normal test gate.
+- Timestamp and Unix-time conversion tests MUST use 64-bit values and cover epoch seconds `2147483647`, `2147483648`, `2208988800`, and `253402207200`; verify parsing, formatting, and serialization preserve each value. These unit tests run in the normal test gate.
 
 ## Spec-Driven Tests (What the Tests Must Catch)
 
@@ -2115,6 +2114,8 @@ No hidden telemetry. Any analytics, crash reporting, or update pings must be doc
 | Rule | Description |
 |------|-------------|
 | Run history cleanup | After a successful run, the AI has standing permission to delete every older completed failed run and its logs for the same workflow and ref, without asking. If no successful run exists for that workflow/ref, retain failures for diagnosis. Preserve running and successful runs, tags, releases and published artifacts. The provider is the one `git remote get-url origin` names (GitHub, Gitea, Forgejo, GitLab and so on); use existing authenticated access to it only; never add credentials, secrets or permissions. Artifact retention remains separate. |
+| **Container-written files** | A CI step or script that mounts a host directory into a container leaves it removable by the user that cleans it: the container runs as that user (`--user "$(id -u):$(id -g)"`), or, when it must run as root or the service account, it removes or `chown`s the files back from inside a container before it exits (in the cleanup trap). A cleanup that cannot delete is a defect, never hidden with `\|\| true`. |
+| **Scripts CI calls** | A script that both a developer and CI run starts a toolchain container only when it is not already in one: inside a container (`/.dockerenv`, `/run/.containerenv` or `$container`) that has the tool on `PATH` it runs the tool directly, because a job container has no Docker client or daemon. A tool found on a bare host or runner never counts. A job that must start containers (image build, image scan, database compatibility) runs on the host runner with no `container:`. |
 | **Shell context values** | In GitHub Actions, Gitea Actions and Forgejo Actions, pass every `github.*` value used by a `run:` script through that step's `env:` map and use the shell variable. Never interpolate a context expression directly into shell text. This rule covers `run:` scripts; provider expressions in YAML fields such as `if:`, `with:` and `env:` remain valid. |
 | Explicit commands | CI must run explicit `cargo` / `make` commands, not hide core release logic behind undocumented wrappers |
 | Least privilege | CI tokens/permissions default to read-only |
@@ -2572,7 +2573,7 @@ jobs:
       - name: Build local image for scanning
         if: hashFiles('docker/Dockerfile') != ''
         run: |
-          docker build -f docker/Dockerfile -t scan-target:ci .
+          docker build --pull --no-cache -f docker/Dockerfile -t scan-target:ci .
       - name: Trivy image scan
         if: hashFiles('docker/Dockerfile') != ''
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
@@ -2644,7 +2645,7 @@ Build failed → this is a bug, not a note for later; diagnose the root cause an
 
 Every Rust toolchain job in `ci.yml` and `release.yml` uses the job-level `container: image: casjaysdev/rust:latest` with `options: "--user 0:0"`; its steps invoke `cargo` and the image tools directly, without nested `docker run`. Jobs that need a host Docker daemon or provider-native security actions stay on the host runner and do not run Rust toolchain commands. The Docker-wrapped commands in this section show the equivalent local/Makefile invocation only. CI MUST NOT install a Rust toolchain on the runner or run quality-gate commands inside the runtime image (`docker/Dockerfile`), which contains only the final binary.
 
-**Single time source (all providers — GitHub Actions, Gitea/Forgejo, GitLab CI, Jenkins):** every CI job that builds binaries or images captures `BUILD_EPOCH="$(date -u +%s)"` exactly once (GitHub / Gitea / Forgejo: `echo "BUILD_EPOCH=${BUILD_EPOCH}" >> "$GITHUB_ENV"`; GitLab CI and Jenkins: a shell/environment variable set at the top of the stage). Every `cargo build` step exports `BUILD_EPOCH` in its environment so `build.rs` embeds it, every image build passes `--build-arg BUILD_EPOCH="${BUILD_EPOCH}"`, and `BUILD_DATE` is only ever derived from it — `BUILD_DATE="$(date -u -d "@${BUILD_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)"` — where an OCI `org.opencontainers.image.created` annotation needs it. `BUILD_DATE` is never independently captured and never consumed by the cargo build.
+**Single time source (all providers — GitHub Actions, Gitea/Forgejo, GitLab CI, Jenkins):** every CI job that builds binaries or images captures `BUILD_EPOCH="$(date -u +%s)"` exactly once (GitHub / Gitea / Forgejo: `echo "BUILD_EPOCH=${BUILD_EPOCH}" >> "$GITHUB_ENV"`; GitLab CI and Jenkins: a shell/environment variable set at the top of the stage). Every `cargo build` step exports `BUILD_EPOCH` in its environment so `build.rs` embeds it, every image build that ships passes `--build-arg BUILD_EPOCH="${BUILD_EPOCH}"` (an image-scan build ships nothing and uses `--pull --no-cache` instead), and `BUILD_DATE` is only ever derived from it — `BUILD_DATE="$(date -u -d "@${BUILD_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)"` — where an OCI `org.opencontainers.image.created` annotation needs it. `BUILD_DATE` is never independently captured and never consumed by the cargo build.
 
 ### Required Concurrency and Retention Headers
 
@@ -2789,7 +2790,7 @@ For GUI smoke tests in CI, use a virtual X server (e.g., `Xvfb`) and a headless 
 
 - **X11:** `Xvfb`; resize with `xdotool windowsize`, read the result with `xdotool getwindowgeometry`, capture with ImageMagick `import -window root`.
 - **Wayland:** `sway` with `WLR_BACKENDS=headless`, `WLR_RENDERER=pixman` and `WLR_LIBINPUT_NO_DEVICES=1`; resize with `swaymsg resize set`, read the result from `swaymsg -t get_tree`, capture with `grim`. The packaged `sway` binary carries a file capability, so this container runs with `--cap-add SYS_NICE`.
-- **Rendering** is software (Mesa: `mesa-dri-gallium`, `mesa-vulkan-swrast`). A tool the toolchain image lacks is installed in the disposable test container.
+- **Rendering** is software (Mesa: `mesa-dri-gallium`, `mesa-vulkan-swrast`). The toolchain image carries these tools; one it lacks is installed in the disposable test container.
 
 Assert the window geometry after each resize and look at the screenshots. Real GPU drivers and the macOS and Windows window systems are outside this: the report says so, and no task stays open for them.
 
@@ -2964,17 +2965,19 @@ Never use a GitHub Actions badge for a GitLab or Gitea project — the CI badge 
 
 ## Embedded Datasets and Content (Provenance Before Embedding)
 
-**Any third-party dataset or content a project embeds or ships (word lists, quote or joke collections, place and postal data, images, fonts, icons, translations, GeoIP-style databases) needs documented provenance BEFORE it is embedded.**
+**Embedded data.** `src/data/` holds the static data files embedded in the binary: JSON, plain text, Markdown, man pages (`.1` to `.9`), CSV, YAML and other non-executable data the program reads, in subdirectories as needed (for example `src/data/man/1/`, `src/data/man/2/` and `src/data/man/7/`), and the whole tree is embedded. It never holds source code, secrets, security databases or anything written at run time.
 
-| Required | Rule |
+**Provenance applies to licensed works, not to data.** A licensed work is something distributed under its own license or terms that the project ships: a font, an icon set, an image, sound or video asset, a GeoIP-style database, a published dataset or corpus, a third-party translation catalogue, or code. Only a licensed work has provenance to document. Everything else is used as given (`src/data/**`, test fixtures, sample data and any content the owner supplies, copied or exported from web pages included): no provenance record, license or permission check, ownership question or `source` key, ever. The owner supplying it is the authorization, and the AI never asks about it.
+
+| For a licensed work | Rule |
 |----------|------|
 | **Source and item-level license** | Record origin, author or publisher, version, license identifier and text/reference, retrieval date, and modifications for each independently licensed item (including each page in a multi-source corpus) |
 | **Terms** | Verify the license permits this exact copying, modification, packaging, and redistribution. Independent content may keep its own license when distributed separately; attribution alone does not grant permission |
 | **Attribution** | The notice the terms require (author, license, link, changes made) |
 | **Record** | In the project's third-party notices (`LICENSE.md`, "Third-Party Licenses") and on the attribution surface (`/server/about`, or the README when the project has no web page) |
 | **Per-record provenance** | When records come from several sources, every record or file carries a `source` key that names its entry in the third-party notices |
-| **Unknown or unusable terms** | Content with no stated license, a license that forbids redistribution, a site that forbids scraping, or an unknown origin is NOT embedded. The project asks the user instead of guessing |
-| **Generated content** | It counts as the project's own only when the user says so, and is never presented with an invented source |
+| **Unknown or unusable terms** | A licensed work the AI would obtain itself, whose license is unknown or forbids redistribution, is not used: the AI takes another or writes original content |
+| **Generated content** | Content the AI writes at the owner's direction is the owner's, is listed under "Original content" on the attribution surface, and names no third party and never an invented source |
 | **Project translations** | Strings translated for the project under the localization rule (by the AI or a human translator, "Localization and Translation" → "Translating") are the project's own work and need no source record; a human translator's pull request is under the project license. A translation copied from another project, a service or a third-party catalogue is third-party content and follows every row above |
 
 ## Licensing Policy
@@ -3755,7 +3758,7 @@ daemon:
 
 - Each implemented protocol records transaction/access outcomes and errors in files and record formats that follow its applicable RFC or authoritative standard where defined, and otherwise the established conventions of the target platform and protocol ecosystem. Keep records in one conventional service log when that is the established layout (for example, mail queue, connection and delivery outcomes in `maillog` or `mail.log`); use separate streams when the ecosystem distinguishes them, such as HTTP access/error logs and DNS query, query-error and zone-transfer logs. HTTP access formats may use Apache Common, Apache Combined, Nginx-compatible or JSON; FTP transfer logs may use `xferlog`. Never claim a filename is RFC-mandated unless the RFC says so, and do not create logs for undeclared protocols.
 - Protocol-format requirements do not override "Secrets and Sensitive Data": redact secret values before serialization while retaining the required record shape and field order. Use the format's missing-value marker for redacted fields. Access logs record every field of the selected format, including the client IP (unmodified), request method and path, status, response size, User-Agent and Referer; never add credentials, cookies, request bodies or arbitrary headers, and redact sensitive query parameters.
-- Configure each declared service log stream with `log.protocol.{service_id}.{log_id}.file` and `log.protocol.{service_id}.{log_id}.type`. `{service_id}` identifies the implemented protocol service; `{log_id}` identifies one declared stream such as `queries`, `query-errors`, `xfer-in`, `xfer-out`, `access` or `error`. Both are lowercase slugs using `[a-z0-9_-]+`, with no dots or slashes, so `protocol.{service_id}.{log_id}` is an unambiguous log type. Give each stream its own documented conventional filename, unique safe configurable basename (no path separators or traversal), format default and allowed formats under the platform log directory. Apply this template's rotation/retention schema to every stream.
+- Configure each declared service log stream with `logging.protocol.{service_id}.{log_id}.file` and `logging.protocol.{service_id}.{log_id}.format`. `{service_id}` identifies the implemented protocol service; `{log_id}` identifies one declared stream such as `queries`, `query-errors`, `xfer-in`, `xfer-out`, `access` or `error`. Both are lowercase slugs using `[a-z0-9_-]+`, with no dots or slashes, so `protocol.{service_id}.{log_id}` is an unambiguous log type. Give each stream its own documented conventional filename, unique safe configurable basename (no path separators or traversal), format default and allowed formats under the platform log directory. Apply this template's rotation/retention schema to every stream.
 - Routine query, transaction, delivery and peer-connection failures are logged at the appropriate severity in the corresponding service log stream and follow the protocol response/retry behavior; they do not each trigger an operator email, webhook or alert, including for a failed DNS lookup or a mail relay connection failure. Only independent product or security events defined by IDEA.md or this template, or sustained service-level changes with defined trigger, deduplication and recovery rules, may alert; routine protocol transaction outcomes are never such alerts.
 - The wire is a machine surface: protocol bytes are exactly what the RFC prescribes — the human-readable formatting rules of PART 7 apply to CLI/status/TUI/GUI output only, never to wire output
 

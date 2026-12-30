@@ -764,14 +764,7 @@ mod tests {
     }
 
     fn tmp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "cashttpd-htaccess-test-{name}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let dir = crate::common::test_support::unique_dir(&format!("htaccess-{name}"));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

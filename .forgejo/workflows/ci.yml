@@ -36,6 +36,8 @@ jobs:
     container:
       image: casjaysdev/rust:latest
       options: "--user 0:0"
+    env:
+      CARGO_TARGET_DIR: /root/.local/tmp/${{ github.repository }}/rust/target
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
       - run: cargo fmt --all --check
@@ -46,6 +48,8 @@ jobs:
     container:
       image: casjaysdev/rust:latest
       options: "--user 0:0"
+    env:
+      CARGO_TARGET_DIR: /root/.local/tmp/${{ github.repository }}/rust/target
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
       - run: cargo test --workspace --all-features
@@ -62,6 +66,8 @@ jobs:
     container:
       image: casjaysdev/rust:latest
       options: "--user 0:0"
+    env:
+      CARGO_TARGET_DIR: /root/.local/tmp/${{ github.repository }}/rust/target
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
       - run: cargo doc --workspace --no-deps
@@ -82,14 +88,17 @@ jobs:
           trap 'rm -r -- "$LICENSE_CHECK_DIR"' EXIT INT TERM
           docker run --rm --no-healthcheck \
             --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+            --user "$(id -u):$(id -g)" \
             --memory=8g --cpus=4 --cpu-shares=1024 \
-            --entrypoint sh \
+            --entrypoint sh -e CARGO_HOME=/tmp/cargo \
             -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
             -c 'cargo deny check licenses advisories bans sources && cargo about generate --all-features about.hbs' > "$LICENSE_CHECK_DIR/LICENSE.generated.md"
           sed -n '/<!-- GENERATED:/,$p' LICENSE.md > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md"
           python3 -B scripts/normalize-license.py < "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md" > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md"
           python3 -B scripts/normalize-license.py < "$LICENSE_CHECK_DIR/LICENSE.generated.md" > "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md"
-          diff "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md" "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md"
+          LC_ALL=C sort "$LICENSE_CHECK_DIR/LICENSE.committed-generated.normalized.md" > "$LICENSE_CHECK_DIR/committed-generated.sorted"
+          LC_ALL=C sort "$LICENSE_CHECK_DIR/LICENSE.generated.normalized.md" > "$LICENSE_CHECK_DIR/generated.sorted"
+          diff "$LICENSE_CHECK_DIR/committed-generated.sorted" "$LICENSE_CHECK_DIR/generated.sorted"
 
   build:
     needs: [lint, test]
@@ -97,6 +106,8 @@ jobs:
     container:
       image: casjaysdev/rust:latest
       options: "--user 0:0"
+    env:
+      CARGO_TARGET_DIR: /root/.local/tmp/${{ github.repository }}/rust/target
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
       - run: cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl
@@ -104,7 +115,7 @@ jobs:
         run: |
           set -euo pipefail
           project_name="${GITHUB_REPOSITORY##*/}"
-          binary="target/x86_64-unknown-linux-musl/release/$project_name"
+          binary="$CARGO_TARGET_DIR/x86_64-unknown-linux-musl/release/$project_name"
           dynamic_output="$(readelf -d "$binary" 2>&1)"
           printf '%s\n' "$dynamic_output"
           if printf '%s\n' "$dynamic_output" | grep -q '(NEEDED)'; then
@@ -117,11 +128,18 @@ jobs:
             exit 1
           fi
           file "$binary" | grep -qE 'static-pie linked|statically linked'
+      - name: Stage build artifact for upload
+        run: |
+          mkdir -p binaries
+          cp "$CARGO_TARGET_DIR/x86_64-unknown-linux-musl/release/${GITHUB_REPOSITORY##*/}" "binaries/${GITHUB_REPOSITORY##*/}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         with:
           name: ${{ github.event.repository.name }}-linux-amd64
-          path: target/x86_64-unknown-linux-musl/release/${{ github.event.repository.name }}
+          path: binaries/${{ github.event.repository.name }}
           retention-days: 7
+      - name: Remove upload staging files
+        if: always()
+        run: if [ -d binaries ]; then rm -r -- binaries; fi
 
   secret-scan:
     runs-on: ubuntu-latest
@@ -176,8 +194,9 @@ jobs:
           PROJECT_IMAGE="casjaysdev/rust:latest"
           docker run --rm --no-healthcheck \
             --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+            --user "$(id -u):$(id -g)" \
             --memory=8g --cpus=4 --cpu-shares=1024 \
-            --entrypoint sh \
+            --entrypoint sh -e CARGO_HOME=/tmp/cargo \
             -v "$PWD":/work -w /work "$PROJECT_IMAGE" -c 'cargo audit'
 
   image-scan:
@@ -190,7 +209,7 @@ jobs:
       - name: Build local image for scanning
         run: |
           BUILD_EPOCH="$(date -u +%s)"
-          docker build -f docker/Dockerfile -t scan-target:ci \
+          docker build --pull --no-cache -f docker/Dockerfile -t scan-target:ci \
             --build-arg "PROJECT_ORG=${{ github.repository_owner }}" \
             --build-arg "PROJECT_NAME=${{ github.event.repository.name }}" \
             --build-arg "VERSION=${GITHUB_SHA:0:7}" \

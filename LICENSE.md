@@ -842,6 +842,7 @@ limitations under the License.
 
 - aws-lc-sys 0.48.0
 - ryu 1.0.23
+- yaml-edit 0.3.6
 
 ```
 Apache License
@@ -2591,6 +2592,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
+- hashbrown 0.14.5
 - hashbrown 0.17.2
 
 ```
@@ -4003,9 +4005,9 @@ THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRES
 
 ### MIT License
 
-- zbus 6.9.0
-- zbus_macros 6.9.0
-- zbus_utils 6.2.0
+- zbus 6.10.0
+- zbus_macros 6.11.1
+- zbus_utils 6.2.2
 
 ```
 Copyright (c) 2024 Zeeshan Ali Khan &amp; zbus contributors
@@ -4104,7 +4106,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- zruntime 0.2.5
+- zruntime 0.3.1
 
 ```
 Copyright (c) 2026 Zeeshan Ali Khan &amp; zruntime contributors
@@ -4133,9 +4135,10 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-The broadcast channel (&#x60;src/broadcast.rs&#x60;), its tests (&#x60;src/tests/broadcast.rs&#x60;) and its
-benchmark (&#x60;benches/broadcast.rs&#x60;) come from the async-broadcast crate
-(https://github.com/smol-rs/async-broadcast), under the license above and this notice:
+The broadcast channel (&#x60;src/broadcast/&#x60; and &#x60;src/sync/broadcast.rs&#x60;), its tests
+(&#x60;src/tests/broadcast.rs&#x60;) and its benchmark (&#x60;benches/broadcast.rs&#x60;) come from the
+async-broadcast crate (https://github.com/smol-rs/async-broadcast), under the license above and
+this notice:
 
 Copyright (c) 2020 Yoshua Wuyts, Stjepan Glavina &amp; Zeeshan Ali Khan
 
@@ -4913,6 +4916,7 @@ DEALINGS IN THE SOFTWARE.
 - adler2 2.0.1
 - async-trait 0.1.95
 - atomic-waker 1.1.2
+- countme 3.0.1
 - endi 1.1.1
 - fastrand 2.5.0
 - indoc 2.0.9
@@ -4925,6 +4929,8 @@ DEALINGS IN THE SOFTWARE.
 - portable-atomic 1.15.0
 - proc-macro2 1.0.107
 - quote 1.0.47
+- rowan 0.16.1
+- rustc-hash 1.1.0
 - rustix 1.1.7
 - rustversion 1.0.23
 - serde 1.0.230
@@ -4972,6 +4978,7 @@ DEALINGS IN THE SOFTWARE.
 ### MIT License
 
 - allocator-api2 0.2.22
+- text-size 1.1.1
 
 ```
 Permission is hereby granted, free of charge, to any

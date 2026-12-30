@@ -611,16 +611,7 @@ mod tests {
     use std::net::TcpListener;
 
     fn unique_dir(name: &str) -> std::path::PathBuf {
-        let mut dir = std::env::temp_dir();
-        dir.push(format!(
-            "cashttpd-proxy-test-{name}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        dir
+        crate::common::test_support::unique_dir(&format!("proxy-{name}"))
     }
 
     fn make_dir(name: &str) -> std::path::PathBuf {
@@ -634,7 +625,7 @@ mod tests {
             base_dir,
             listen: "127.0.0.1".to_string(),
             port: 0,
-            log_dir: std::env::temp_dir(),
+            log_dir: crate::common::test_support::root(),
             debug: false,
             fqdn: None,
             tls_enabled: false,
@@ -645,14 +636,13 @@ mod tests {
             logging_access_file: "cashttpd_access.log".to_string(),
             logging_access_format: "combined".to_string(),
             logging_access_rotate: "weekly,50MB".to_string(),
-            logging_access_keep: "none".to_string(),
             logging_error_file: "cashttpd_error.log".to_string(),
             logging_error_format: "standard".to_string(),
             logging_error_rotate: "weekly,50MB".to_string(),
-            logging_error_keep: "none".to_string(),
             log_level: "debug".to_string(),
             log_rotate: "weekly,50MB".to_string(),
-            log_keep: "none".to_string(),
+            log_retention: "0".to_string(),
+            log_compress: true,
             app_log: crate::config::LogOptions::application(),
             app_error_log: crate::config::LogOptions::error(),
             theme: crate::config::ThemePreference::Dark,

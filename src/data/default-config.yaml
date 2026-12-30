@@ -1,3 +1,4 @@
+template_version: "202612301451"
 base_dir: .
 listen: "::"
 port: 80
@@ -6,28 +7,21 @@ debug: false
 tls:
   enabled: false
 directory_listing: false
-log:
+logging:
   level: info
   rotate: weekly,50MB
-  keep: none
-  app:
+  retention: 0
+  compress: true
+  app_log:
     file: app.log
-    type: text
-    compress: false
-  error:
+  error_log:
     file: error.log
-    type: text
-    compress: false
   protocol:
     http:
       access:
-        type: combined
-        rotate: weekly,50MB
-        keep: none
+        format: combined
       error:
-        type: standard
-        rotate: weekly,50MB
-        keep: none
+        format: standard
 theme: dark
 daemon:
   shutdown_timeout: 30

@@ -363,7 +363,7 @@
       "listener_not_created": "sidecar listener was not created while enabled",
       "listener_missing": "sidecar listener is missing while enabled"
     },
-    "connection_error": "connection error from {address}: {error}",
+    "connection_error": "connection error: {error}",
     "accept_error": "accept error: {error}",
     "shutdown": {
       "timeout": "graceful shutdown timed out; aborting active connections",
@@ -423,7 +423,7 @@
         "other": "Error"
       }
     },
-    "request_error": "{address} request error: {error}"
+    "request_error": "request error: {error}"
   },
   "common": {
     "enabled": "enabled",

@@ -372,7 +372,7 @@
       "listener_not_created": "no se creó el listener sidecar aunque está activado",
       "listener_missing": "falta el listener sidecar aunque está activado"
     },
-    "connection_error": "error de conexión desde {address}: {error}",
+    "connection_error": "error de conexión: {error}",
     "accept_error": "error al aceptar conexión: {error}",
     "shutdown": {
       "timeout": "se agotó el tiempo de espera del cierre normal; se cancelan las conexiones activas",
@@ -432,7 +432,7 @@
         "other": "Error"
       }
     },
-    "request_error": "Error de solicitud desde {address}: {error}"
+    "request_error": "Error de solicitud: {error}"
   },
   "common": {
     "enabled": "activado",

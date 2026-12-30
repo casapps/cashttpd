@@ -51,7 +51,8 @@ pub struct Layer {
     pub logging_error: LogStreamLayer,
     pub log_level: Option<String>,
     pub log_rotate: Option<String>,
-    pub log_keep: Option<String>,
+    pub log_retention: Option<String>,
+    pub log_compress: Option<bool>,
     pub app_log: LogStreamLayer,
     pub app_error_log: LogStreamLayer,
     pub theme: Option<ThemePreference>,
@@ -124,8 +125,6 @@ pub struct LogStreamLayer {
     pub file: Option<String>,
     pub format: Option<String>,
     pub rotate: Option<String>,
-    pub keep: Option<String>,
-    pub compress: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,7 +132,7 @@ pub struct LogOptions {
     pub file: String,
     pub format: String,
     pub rotate: String,
-    pub keep: String,
+    pub retention: String,
     pub compress: bool,
 }
 
@@ -144,8 +143,8 @@ impl LogOptions {
             file: "app.log".to_string(),
             format: "text".to_string(),
             rotate: "weekly,50MB".to_string(),
-            keep: "none".to_string(),
-            compress: false,
+            retention: "0".to_string(),
+            compress: true,
         }
     }
 
@@ -155,8 +154,8 @@ impl LogOptions {
             file: "error.log".to_string(),
             format: "text".to_string(),
             rotate: "weekly,50MB".to_string(),
-            keep: "none".to_string(),
-            compress: false,
+            retention: "0".to_string(),
+            compress: true,
         }
     }
 }
@@ -449,57 +448,35 @@ fn parse_layer(value: &Value) -> Layer {
         upstream: proxy_raw.and_then(|p| s(p, "upstream")),
         path_prefix: proxy_raw.and_then(|p| s(p, "path_prefix")),
     };
-    let log_raw = value.get("log");
     let logging_raw = value.get("logging");
-    let protocol_http = log_raw
+    let protocol_http = logging_raw
         .and_then(|logging| logging.get("protocol"))
-        .and_then(|protocol| protocol.get("http"))
-        .or_else(|| {
-            logging_raw
-                .and_then(|logging| logging.get("protocol"))
-                .and_then(|protocol| protocol.get("http"))
-        });
-    let access_raw = protocol_http
-        .and_then(|http| http.get("access"))
-        .or_else(|| logging_raw.and_then(|logging| logging.get("access")));
-    let error_raw = protocol_http
-        .and_then(|http| http.get("error"))
-        .or_else(|| logging_raw.and_then(|logging| logging.get("error")));
+        .and_then(|protocol| protocol.get("http"));
+    let access_raw = protocol_http.and_then(|http| http.get("access"));
+    let error_raw = protocol_http.and_then(|http| http.get("error"));
     let logging_access = LogStreamLayer {
         file: access_raw.and_then(|access| s(access, "file")),
-        format: access_raw
-            .and_then(|access| s(access, "type"))
-            .or_else(|| access_raw.and_then(|access| s(access, "format"))),
+        format: access_raw.and_then(|access| s(access, "format")),
         rotate: access_raw.and_then(|a| s(a, "rotate")),
-        keep: access_raw.and_then(|a| string_setting(a, "keep")),
-        compress: None,
     };
     let logging_error = LogStreamLayer {
         file: error_raw.and_then(|error| s(error, "file")),
-        format: error_raw
-            .and_then(|error| s(error, "type"))
-            .or_else(|| error_raw.and_then(|error| s(error, "format"))),
+        format: error_raw.and_then(|error| s(error, "format")),
         rotate: error_raw.and_then(|e| s(e, "rotate")),
-        keep: error_raw.and_then(|e| string_setting(e, "keep")),
-        compress: None,
     };
-    let app_log_raw = log_raw.and_then(|logging| logging.get("app"));
-    let app_error_log_raw = log_raw.and_then(|logging| logging.get("error"));
+    let app_log_raw = logging_raw.and_then(|logging| logging.get("app_log"));
+    let app_error_log_raw = logging_raw.and_then(|logging| logging.get("error_log"));
     let app_log = LogStreamLayer {
         file: app_log_raw.and_then(|app| s(app, "file")),
-        format: app_log_raw.and_then(|app| s(app, "type")),
+        format: None,
         rotate: app_log_raw.and_then(|app| s(app, "rotate")),
-        keep: app_log_raw.and_then(|app| string_setting(app, "keep")),
-        compress: app_log_raw.and_then(|app| b(app, "compress", "log.app.compress")),
     };
     let app_error_log = LogStreamLayer {
         file: app_error_log_raw.and_then(|error| s(error, "file")),
-        format: app_error_log_raw.and_then(|error| s(error, "type")),
+        format: None,
         rotate: app_error_log_raw.and_then(|error| s(error, "rotate")),
-        keep: app_error_log_raw.and_then(|error| string_setting(error, "keep")),
-        compress: app_error_log_raw.and_then(|error| b(error, "compress", "log.error.compress")),
     };
-    let output_raw = value.get("output");
+    let terminal_raw = value.get("terminal");
     let daemon_raw = value.get("daemon");
     let sidecar_raw = daemon_raw.and_then(|daemon| daemon.get("sidecar"));
     let sidecar_tokens = sidecar_raw
@@ -534,14 +511,15 @@ fn parse_layer(value: &Value) -> Layer {
         proxy,
         logging_access,
         logging_error,
-        log_level: log_raw.and_then(|logging| s(logging, "level")),
-        log_rotate: log_raw.and_then(|logging| s(logging, "rotate")),
-        log_keep: log_raw.and_then(|logging| string_setting(logging, "keep")),
+        log_level: logging_raw.and_then(|logging| s(logging, "level")),
+        log_rotate: logging_raw.and_then(|logging| s(logging, "rotate")),
+        log_retention: logging_raw.and_then(|logging| string_setting(logging, "retention")),
+        log_compress: logging_raw.and_then(|logging| b(logging, "compress", "logging.compress")),
         app_log,
         app_error_log,
         theme,
-        output_color: output_raw.and_then(|o| b(o, "color", "output.color")),
-        output_emoji: output_raw.and_then(|o| b(o, "emoji", "output.emoji")),
+        output_color: terminal_raw.and_then(|terminal| b(terminal, "color", "terminal.color")),
+        output_emoji: terminal_raw.and_then(|terminal| b(terminal, "emoji", "terminal.emoji")),
         shutdown_timeout_secs: daemon_raw
             .and_then(|daemon| daemon.get("shutdown_timeout"))
             .and_then(Value::as_u64),
@@ -587,18 +565,17 @@ pub struct Resolved {
     pub cors: Option<BTreeMap<String, String>>,
     pub proxy: ProxyLayer,
     pub logging_access_file: String,
-    /// Access log format (`combined`/`text` or `json`).
+    /// Access log format (`combined`, `common`, `nginx`, or `json`).
     pub logging_access_format: String,
     pub logging_access_rotate: String,
-    pub logging_access_keep: String,
-    /// Error log format (`standard`/`text` or `json`).
+    /// Error log format (`standard` or `json`).
     pub logging_error_file: String,
     pub logging_error_format: String,
     pub logging_error_rotate: String,
-    pub logging_error_keep: String,
     pub log_level: String,
     pub log_rotate: String,
-    pub log_keep: String,
+    pub log_retention: String,
+    pub log_compress: bool,
     pub app_log: LogOptions,
     pub app_error_log: LogOptions,
     /// User's persisted theme choice. `Auto` is resolved by the UI surface.
@@ -676,10 +653,15 @@ fn log_format(
 ) -> String {
     let value = project.or(global).unwrap_or_else(|| default.to_string());
     let normalized = value.trim().to_ascii_lowercase();
-    if matches!(
-        normalized.as_str(),
-        "text" | "json" | "combined" | "common" | "nginx" | "standard"
-    ) {
+    let valid = if setting.ends_with(".access.format") {
+        matches!(
+            normalized.as_str(),
+            "combined" | "common" | "nginx" | "json"
+        )
+    } else {
+        matches!(normalized.as_str(), "standard" | "json")
+    };
+    if valid {
         normalized
     } else {
         warn_unrecognized_config_value(setting);
@@ -714,24 +696,11 @@ fn resolve_log_options(
     project: &LogStreamLayer,
     global: &LogStreamLayer,
     default_file: &str,
-    default_format: &str,
     default_rotate: &str,
-    default_keep: &str,
+    retention: &str,
+    compress: bool,
     setting: &str,
 ) -> LogOptions {
-    let format = project
-        .format
-        .clone()
-        .or_else(|| global.format.clone())
-        .unwrap_or_else(|| default_format.to_string())
-        .trim()
-        .to_ascii_lowercase();
-    let format = if matches!(format.as_str(), "text" | "json") {
-        format
-    } else {
-        warn_unrecognized_config_value(&format!("{setting}.type"));
-        default_format.to_string()
-    };
     LogOptions {
         file: log_file_name(
             project.file.clone(),
@@ -739,19 +708,211 @@ fn resolve_log_options(
             default_file.to_string(),
             &format!("{setting}.file"),
         ),
-        format,
         rotate: project
             .rotate
             .clone()
             .or_else(|| global.rotate.clone())
             .unwrap_or_else(|| default_rotate.to_string()),
-        keep: project
-            .keep
-            .clone()
-            .or_else(|| global.keep.clone())
-            .unwrap_or_else(|| default_keep.to_string()),
-        compress: project.compress.or(global.compress).unwrap_or(false),
+        format: "text".to_string(),
+        retention: retention.to_string(),
+        compress,
     }
+}
+
+const TEMPLATE_VERSION: &str = "202612301451";
+const RESET_CUTOFF: &str = "202612301451";
+
+fn allowed_config_keys(path: &[String]) -> Option<&'static [&'static str]> {
+    match path {
+        [] => Some(&[
+            "template_version",
+            "base_dir",
+            "listen",
+            "port",
+            "log_dir",
+            "debug",
+            "fqdn",
+            "tls",
+            "directory_listing",
+            "mime_types",
+            "script_handlers",
+            "ssi_extensions",
+            "security_headers",
+            "server_tokens",
+            "cors",
+            "proxy",
+            "logging",
+            "theme",
+            "terminal",
+            "daemon",
+        ]),
+        [a] if a == "tls" => Some(&["enabled"]),
+        [a] if a == "proxy" => Some(&["enabled", "type", "command", "upstream", "path_prefix"]),
+        [a] if a == "logging" => Some(&[
+            "level",
+            "rotate",
+            "retention",
+            "compress",
+            "app_log",
+            "error_log",
+            "protocol",
+        ]),
+        [a, b] if a == "logging" && (b == "app_log" || b == "error_log") => {
+            Some(&["file", "rotate"])
+        }
+        [a, b] if a == "logging" && b == "protocol" => None,
+        [a, b, _service] if a == "logging" && b == "protocol" => None,
+        [a, b, _service, _log] if a == "logging" && b == "protocol" => {
+            Some(&["file", "format", "rotate"])
+        }
+        [a] if a == "terminal" => Some(&["color", "emoji"]),
+        [a] if a == "daemon" => Some(&["shutdown_timeout", "sidecar"]),
+        [a, b] if a == "daemon" && b == "sidecar" => Some(&["enabled", "address", "port", "token"]),
+        [a, b, c] if a == "daemon" && b == "sidecar" && c == "token" => None,
+        _ => None,
+    }
+}
+
+fn prune_unknown_mapping(mapping: yaml_edit::Mapping, path: &mut Vec<String>) -> bool {
+    let mut changed = false;
+    for entry in mapping.entries().collect::<Vec<_>>() {
+        let Some(key) = entry
+            .key_node()
+            .and_then(|node| node.as_scalar().map(|scalar| scalar.as_string()))
+        else {
+            continue;
+        };
+        let dynamic_values = matches!(path.as_slice(), [a] if a == "mime_types" || a == "script_handlers" || a == "security_headers" || a == "cors")
+            || matches!(path.as_slice(), [a, b, c] if a == "daemon" && b == "sidecar" && c == "token");
+        let dynamic_names = matches!(path.as_slice(), [a, b] if a == "logging" && b == "protocol")
+            || matches!(path.as_slice(), [a, b, _] if a == "logging" && b == "protocol");
+        let allowed = allowed_config_keys(path);
+        if !dynamic_values
+            && !dynamic_names
+            && allowed.is_some_and(|keys| !keys.contains(&key.as_str()))
+        {
+            mapping.remove(key.as_str());
+            changed = true;
+            continue;
+        }
+        if dynamic_values {
+            continue;
+        }
+        if let Some(yaml_edit::YamlNode::Mapping(child)) = entry.value_node() {
+            path.push(key);
+            changed |= prune_unknown_mapping(child, path);
+            path.pop();
+        }
+    }
+    changed
+}
+
+fn write_atomic_owner_only(path: &Path, contents: &str) -> io::Result<()> {
+    use std::io::Write;
+    static NEXT_TEMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "config path has no parent"))?;
+    ensure_dir(parent)?;
+    let (temporary, mut file) = loop {
+        let serial = NEXT_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let candidate = parent.join(format!(".config-{}-{serial}.tmp", std::process::id()));
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&candidate) {
+            Ok(file) => break (candidate, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    };
+    let result = (|| {
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&temporary, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
+}
+
+fn normalize_config_file(path: &Path) -> io::Result<Option<String>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let original = fs::read_to_string(path)?;
+    let value: Value = serde_norway::from_str(&original).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{}: {error}", path.display()),
+        )
+    })?;
+    let version = value
+        .get("template_version")
+        .and_then(|value| {
+            value
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| value.as_u64().map(|number| number.to_string()))
+        })
+        .unwrap_or_else(|| "missing".to_string());
+    let numeric_version = version.parse::<u64>().unwrap_or(0);
+    let cutoff = RESET_CUTOFF.parse::<u64>().unwrap_or(0);
+    if numeric_version < cutoff {
+        let backup = path.with_extension("yaml.bak");
+        write_atomic_owner_only(&backup, &original)?;
+        write_atomic_owner_only(path, crate::assets::DEFAULT_CONFIG_YAML)?;
+        return Ok(Some(version));
+    }
+    let document: yaml_edit::Document = original.parse().map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{}: {error}", path.display()),
+        )
+    })?;
+    let changed = document
+        .as_mapping()
+        .is_some_and(|root| prune_unknown_mapping(root, &mut Vec::new()));
+    if changed {
+        let cleaned = document.to_string();
+        let _: Value = serde_norway::from_str(&cleaned).map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{}: {error}", path.display()),
+            )
+        })?;
+        let backup = path.with_extension("yaml.bak");
+        write_atomic_owner_only(&backup, &original)?;
+        write_atomic_owner_only(path, &cleaned)?;
+    }
+    Ok(None)
+}
+
+fn normalize_existing_configs(global_path: &Path, project_path: &Path) -> io::Result<()> {
+    let mut reset_versions = Vec::new();
+    if let Some(version) = normalize_config_file(global_path)? {
+        reset_versions.push(version);
+    }
+    if project_path != global_path
+        && let Some(version) = normalize_config_file(project_path)?
+    {
+        reset_versions.push(version);
+    }
+    if !reset_versions.is_empty() {
+        eprintln!(
+            "WARN: configuration template reset from {} to {}",
+            reset_versions.join(", "),
+            TEMPLATE_VERSION
+        );
+    }
+    Ok(())
 }
 
 fn read_layer(path: &Path) -> io::Result<Layer> {
@@ -821,8 +982,10 @@ pub struct UiPreferences {
     pub emoji: Option<bool>,
 }
 
-/// Loads persisted UI preferences without creating or changing config files.
+/// Loads and normalizes persisted UI preferences without creating config files.
 pub fn load_ui_preferences(cli: &CliOverrides) -> io::Result<UiPreferences> {
+    let (global_path, project_path) = config_paths(cli);
+    normalize_existing_configs(&global_path, &project_path)?;
     let resolved = load(cli, false)?;
     Ok(UiPreferences {
         theme: resolved.theme,
@@ -835,6 +998,7 @@ pub fn load_ui_preferences(cli: &CliOverrides) -> io::Result<UiPreferences> {
 /// every other setting already present in that YAML file.
 pub fn save_ui_theme(cli: &CliOverrides, theme: ThemePreference) -> io::Result<()> {
     let (global_path, project_path) = config_paths(cli);
+    normalize_existing_configs(&global_path, &project_path)?;
     save_ui_theme_to_paths(&global_path, &project_path, theme)
 }
 
@@ -880,6 +1044,8 @@ fn save_ui_theme_to_paths(
     } else {
         serde_norway::Mapping::new()
     };
+    root.entry("template_version".into())
+        .or_insert_with(|| TEMPLATE_VERSION.into());
     root.insert(
         "theme".into(),
         match theme {
@@ -891,14 +1057,12 @@ fn save_ui_theme_to_paths(
     );
     let contents = serde_norway::to_string(&Value::Mapping(root))
         .map_err(|error| io::Error::other(error.to_string()))?;
-    write_owner_only(&path, &contents)
+    write_atomic_owner_only(&path, &contents)
 }
 
 fn autogenerated_yaml(resolved: &Resolved) -> String {
-    let mut root = serde_norway::from_str::<Value>(crate::assets::DEFAULT_CONFIG_YAML)
-        .ok()
-        .and_then(|value| value.as_mapping().cloned())
-        .unwrap_or_default();
+    let mut root = serde_norway::Mapping::new();
+    root.insert("template_version".into(), "202612301451".into());
     root.insert(
         "base_dir".into(),
         resolved.base_dir.to_string_lossy().to_string().into(),
@@ -920,50 +1084,6 @@ fn autogenerated_yaml(resolved: &Resolved) -> String {
         "directory_listing".into(),
         resolved.directory_listing.into(),
     );
-    let mut access = serde_norway::Mapping::new();
-    access.insert("file".into(), resolved.logging_access_file.clone().into());
-    access.insert("type".into(), resolved.logging_access_format.clone().into());
-    access.insert(
-        "rotate".into(),
-        resolved.logging_access_rotate.clone().into(),
-    );
-    access.insert("keep".into(), resolved.logging_access_keep.clone().into());
-    let mut protocol_error = serde_norway::Mapping::new();
-    protocol_error.insert("file".into(), resolved.logging_error_file.clone().into());
-    protocol_error.insert("type".into(), resolved.logging_error_format.clone().into());
-    protocol_error.insert(
-        "rotate".into(),
-        resolved.logging_error_rotate.clone().into(),
-    );
-    protocol_error.insert("keep".into(), resolved.logging_error_keep.clone().into());
-    let mut http = serde_norway::Mapping::new();
-    http.insert("access".into(), Value::Mapping(access));
-    http.insert("error".into(), Value::Mapping(protocol_error));
-    let mut protocol = serde_norway::Mapping::new();
-    protocol.insert("http".into(), Value::Mapping(http));
-    let mut app = serde_norway::Mapping::new();
-    app.insert("file".into(), resolved.app_log.file.clone().into());
-    app.insert("type".into(), resolved.app_log.format.clone().into());
-    app.insert("rotate".into(), resolved.app_log.rotate.clone().into());
-    app.insert("keep".into(), resolved.app_log.keep.clone().into());
-    app.insert("compress".into(), resolved.app_log.compress.into());
-    let mut general_error = serde_norway::Mapping::new();
-    general_error.insert("file".into(), resolved.app_error_log.file.clone().into());
-    general_error.insert("type".into(), resolved.app_error_log.format.clone().into());
-    general_error.insert(
-        "rotate".into(),
-        resolved.app_error_log.rotate.clone().into(),
-    );
-    general_error.insert("keep".into(), resolved.app_error_log.keep.clone().into());
-    general_error.insert("compress".into(), resolved.app_error_log.compress.into());
-    let mut log = serde_norway::Mapping::new();
-    log.insert("level".into(), resolved.log_level.clone().into());
-    log.insert("rotate".into(), resolved.log_rotate.clone().into());
-    log.insert("keep".into(), resolved.log_keep.clone().into());
-    log.insert("app".into(), Value::Mapping(app));
-    log.insert("error".into(), Value::Mapping(general_error));
-    log.insert("protocol".into(), Value::Mapping(protocol));
-    root.insert("log".into(), Value::Mapping(log));
     root.insert(
         "theme".into(),
         match resolved.theme {
@@ -973,16 +1093,59 @@ fn autogenerated_yaml(resolved: &Resolved) -> String {
         }
         .into(),
     );
-    if resolved.output_color.is_some() || resolved.output_emoji.is_some() {
-        let mut output = serde_norway::Mapping::new();
-        if let Some(color) = resolved.output_color {
-            output.insert("color".into(), color.into());
-        }
-        if let Some(emoji) = resolved.output_emoji {
-            output.insert("emoji".into(), emoji.into());
-        }
-        root.insert("output".into(), Value::Mapping(output));
+    let mut terminal = serde_norway::Mapping::new();
+    if let Some(color) = resolved.output_color {
+        terminal.insert("color".into(), color.into());
     }
+    if let Some(emoji) = resolved.output_emoji {
+        terminal.insert("emoji".into(), emoji.into());
+    }
+    if !terminal.is_empty() {
+        root.insert("terminal".into(), Value::Mapping(terminal));
+    }
+    let mut logging = serde_norway::Mapping::new();
+    logging.insert("level".into(), resolved.log_level.clone().into());
+    logging.insert("rotate".into(), resolved.log_rotate.clone().into());
+    logging.insert("retention".into(), resolved.log_retention.clone().into());
+    logging.insert("compress".into(), resolved.log_compress.into());
+    let mut app = serde_norway::Mapping::new();
+    app.insert("file".into(), resolved.app_log.file.clone().into());
+    app.insert("rotate".into(), resolved.app_log.rotate.clone().into());
+    logging.insert("app_log".into(), Value::Mapping(app));
+    let mut error = serde_norway::Mapping::new();
+    error.insert("file".into(), resolved.app_error_log.file.clone().into());
+    error.insert(
+        "rotate".into(),
+        resolved.app_error_log.rotate.clone().into(),
+    );
+    logging.insert("error_log".into(), Value::Mapping(error));
+    let mut access = serde_norway::Mapping::new();
+    access.insert("file".into(), resolved.logging_access_file.clone().into());
+    access.insert(
+        "format".into(),
+        resolved.logging_access_format.clone().into(),
+    );
+    access.insert(
+        "rotate".into(),
+        resolved.logging_access_rotate.clone().into(),
+    );
+    let mut protocol_error = serde_norway::Mapping::new();
+    protocol_error.insert("file".into(), resolved.logging_error_file.clone().into());
+    protocol_error.insert(
+        "format".into(),
+        resolved.logging_error_format.clone().into(),
+    );
+    protocol_error.insert(
+        "rotate".into(),
+        resolved.logging_error_rotate.clone().into(),
+    );
+    let mut http = serde_norway::Mapping::new();
+    http.insert("access".into(), Value::Mapping(access));
+    http.insert("error".into(), Value::Mapping(protocol_error));
+    let mut protocol = serde_norway::Mapping::new();
+    protocol.insert("http".into(), Value::Mapping(http));
+    logging.insert("protocol".into(), Value::Mapping(protocol));
+    root.insert("logging".into(), Value::Mapping(logging));
     let mut daemon = serde_norway::Mapping::new();
     daemon.insert(
         "shutdown_timeout".into(),
@@ -1044,6 +1207,9 @@ pub fn load(cli: &CliOverrides, autogenerate: bool) -> io::Result<Resolved> {
     }
 
     let (global_path, project_path) = config_paths(cli);
+    if autogenerate {
+        normalize_existing_configs(&global_path, &project_path)?;
+    }
     let global = read_layer(&global_path)?;
 
     let base_dir_str = pick_string(
@@ -1212,48 +1378,37 @@ pub fn load(cli: &CliOverrides, autogenerate: bool) -> io::Result<Resolved> {
         project.logging_access.format.clone(),
         global.logging_access.format.clone(),
         "combined",
-        "log.protocol.http.access.type",
+        "logging.protocol.http.access.format",
     );
     let logging_error_format = log_format(
         project.logging_error.format.clone(),
         global.logging_error.format.clone(),
         "standard",
-        "log.protocol.http.error.type",
+        "logging.protocol.http.error.format",
     );
     let log_rotate = project
         .log_rotate
         .clone()
         .or_else(|| global.log_rotate.clone())
         .unwrap_or_else(|| "weekly,50MB".to_string());
-    let log_keep = project
-        .log_keep
+    let log_retention = project
+        .log_retention
         .clone()
-        .or_else(|| global.log_keep.clone())
-        .unwrap_or_else(|| "none".to_string());
+        .or_else(|| global.log_retention.clone())
+        .unwrap_or_else(|| "0".to_string());
+    let log_compress = project.log_compress.or(global.log_compress).unwrap_or(true);
     let logging_error_rotate = project
         .logging_error
         .rotate
         .clone()
         .or_else(|| global.logging_error.rotate.clone())
         .unwrap_or_else(|| log_rotate.clone());
-    let logging_error_keep = project
-        .logging_error
-        .keep
-        .clone()
-        .or_else(|| global.logging_error.keep.clone())
-        .unwrap_or_else(|| log_keep.clone());
     let logging_access_rotate = project
         .logging_access
         .rotate
         .clone()
         .or_else(|| global.logging_access.rotate.clone())
         .unwrap_or_else(|| log_rotate.clone());
-    let logging_access_keep = project
-        .logging_access
-        .keep
-        .clone()
-        .or_else(|| global.logging_access.keep.clone())
-        .unwrap_or_else(|| log_keep.clone());
     let log_level = project
         .log_level
         .clone()
@@ -1263,26 +1418,26 @@ pub fn load(cli: &CliOverrides, autogenerate: bool) -> io::Result<Resolved> {
     let log_level = if matches!(log_level.as_str(), "debug" | "info" | "warn" | "error") {
         log_level
     } else {
-        warn_unrecognized_config_value("log.level");
+        warn_unrecognized_config_value("logging.level");
         "warn".to_string()
     };
     let app_log = resolve_log_options(
         &project.app_log,
         &global.app_log,
         "app.log",
-        "text",
         &log_rotate,
-        &log_keep,
-        "log.app",
+        &log_retention,
+        log_compress,
+        "logging.app_log",
     );
     let app_error_log = resolve_log_options(
         &project.app_error_log,
         &global.app_error_log,
         "error.log",
-        "text",
         &log_rotate,
-        &log_keep,
-        "log.error",
+        &log_retention,
+        log_compress,
+        "logging.error_log",
     );
     let theme = pick_theme_env("CASHTTPD_THEME")
         .or(project.theme)
@@ -1333,14 +1488,13 @@ pub fn load(cli: &CliOverrides, autogenerate: bool) -> io::Result<Resolved> {
         logging_access_file,
         logging_access_format,
         logging_access_rotate,
-        logging_access_keep,
         logging_error_file,
         logging_error_format,
         logging_error_rotate,
-        logging_error_keep,
         log_level,
         log_rotate,
-        log_keep,
+        log_retention,
+        log_compress,
         app_log,
         app_error_log,
         theme,
@@ -1356,10 +1510,7 @@ pub fn load(cli: &CliOverrides, autogenerate: bool) -> io::Result<Resolved> {
 
     if autogenerate {
         if !global_path.exists() {
-            write_owner_only(
-                &global_path,
-                "# cashttpd global config — see IDEA.md \"Configuration file\"\n",
-            )?;
+            write_owner_only(&global_path, crate::assets::DEFAULT_CONFIG_YAML)?;
         }
         if !project_path.exists() {
             write_owner_only(&project_path, &autogenerated_yaml(&resolved))?;
@@ -1451,16 +1602,79 @@ mod tests {
     use std::fs;
 
     fn unique_dir(name: &str) -> PathBuf {
-        let mut dir = std::env::temp_dir();
-        dir.push(format!(
-            "cashttpd-cfg-test-{name}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        dir
+        crate::common::test_support::unique_dir(&format!("cfg-{name}"))
+    }
+
+    #[test]
+    fn old_config_is_backed_up_and_reset_to_versioned_defaults() {
+        let dir = unique_dir("reset");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.yaml");
+        let original = "port: 8123\nlogging:\n  level: debug\n";
+        fs::write(&path, original).unwrap();
+        assert_eq!(
+            normalize_config_file(&path).unwrap().as_deref(),
+            Some("missing")
+        );
+        assert_eq!(
+            fs::read_to_string(path.with_extension("yaml.bak")).unwrap(),
+            original
+        );
+        let reset: Value = serde_norway::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            reset.get("template_version").and_then(Value::as_str),
+            Some(TEMPLATE_VERSION)
+        );
+        assert_eq!(reset.get("port").and_then(Value::as_u64), Some(80));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unknown_config_keys_are_removed_with_backup_and_comments_preserved() {
+        let dir = unique_dir("prune");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.yaml");
+        let original = format!(
+            "# user note preserved\ntemplate_version: {TEMPLATE_VERSION}\nport: 8123\nunknown: remove\nlogging:\n  level: debug\n  unknown_nested: remove\n  app_log:\n    file: app.log\n    compress: remove\n"
+        );
+        fs::write(&path, &original).unwrap();
+        let normalized_result = normalize_config_file(&path);
+        assert!(
+            normalized_result.is_ok(),
+            "normalization failed: {normalized_result:?}"
+        );
+        assert_eq!(normalized_result.unwrap(), None);
+        assert_eq!(
+            fs::read_to_string(path.with_extension("yaml.bak")).unwrap(),
+            original
+        );
+        let cleaned = fs::read_to_string(&path).unwrap();
+        assert!(cleaned.contains("# user note preserved"));
+        assert!(cleaned.contains("port: 8123"));
+        assert!(!cleaned.contains("unknown"));
+        assert!(!cleaned.contains("compress: remove"));
+        let parsed: Value = serde_norway::from_str(&cleaned).unwrap();
+        assert_eq!(
+            parsed
+                .get("logging")
+                .and_then(|value| value.get("level"))
+                .and_then(Value::as_str),
+            Some("debug")
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn current_config_is_not_rewritten_without_unknown_keys() {
+        let dir = unique_dir("current");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.yaml");
+        let original = format!("template_version: {TEMPLATE_VERSION}\nport: 8123\n");
+        fs::write(&path, &original).unwrap();
+        assert_eq!(normalize_config_file(&path).unwrap(), None);
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        assert!(!path.with_extension("yaml.bak").exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1470,6 +1684,24 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(validate(&overrides), Ok(()));
+    }
+
+    #[test]
+    fn read_only_validation_does_not_reset_unversioned_config() {
+        let dir = unique_dir("validate-unversioned");
+        fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config.yaml");
+        let original = "port: 8123\n";
+        fs::write(&config, original).unwrap();
+        let overrides = CliOverrides {
+            base_dir: Some(dir.clone()),
+            config_path: Some(config.clone()),
+            ..Default::default()
+        };
+        assert_eq!(validate(&overrides), Ok(()));
+        assert_eq!(fs::read_to_string(&config).unwrap(), original);
+        assert!(!config.with_extension("yaml.bak").exists());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -1576,6 +1808,8 @@ mod tests {
         };
         let resolved = load(&overrides, false).unwrap();
         assert_eq!(resolved.listen, "::");
+        assert_eq!(resolved.output_color, None);
+        assert_eq!(resolved.output_emoji, None);
         fs::remove_dir_all(&dir).ok();
     }
 
@@ -1607,16 +1841,17 @@ mod tests {
 
     #[test]
     fn ui_preferences_parse_theme_and_shared_boolean_values() {
-        let value: Value =
-            serde_norway::from_str("theme: ' Light '\noutput:\n  color: 'okay'\n  emoji: 'nee'\n")
-                .unwrap();
+        let value: Value = serde_norway::from_str(
+            "theme: ' Light '\nterminal:\n  color: 'okay'\n  emoji: 'nee'\n",
+        )
+        .unwrap();
         let layer = parse_layer(&value);
         assert_eq!(layer.theme, Some(ThemePreference::Light));
         assert_eq!(layer.output_color, Some(true));
         assert_eq!(layer.output_emoji, Some(false));
 
         let invalid: Value =
-            serde_norway::from_str("theme: bright\noutput:\n  color: maybe\n").unwrap();
+            serde_norway::from_str("theme: bright\nterminal:\n  color: maybe\n").unwrap();
         let layer = parse_layer(&invalid);
         assert_eq!(layer.theme, None);
         assert_eq!(layer.output_color, None);
@@ -1628,10 +1863,10 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let global = dir.join("global.yaml");
         let project = dir.join("project.yaml");
-        fs::write(&global, "theme: dark\noutput:\n  color: true\n").unwrap();
+        fs::write(&global, "theme: dark\nterminal:\n  color: true\n").unwrap();
         fs::write(
             &project,
-            "theme: dark\nport: 8123\nlogging:\n  access:\n    format: json\n",
+            "theme: dark\nport: 8123\nlogging:\n  protocol:\n    http:\n      access:\n        format: json\n",
         )
         .unwrap();
 
@@ -1642,13 +1877,13 @@ mod tests {
         assert_eq!(project_yaml["theme"].as_str(), Some("light"));
         assert_eq!(project_yaml["port"].as_u64(), Some(8123));
         assert_eq!(
-            project_yaml["logging"]["access"]["format"].as_str(),
+            project_yaml["logging"]["protocol"]["http"]["access"]["format"].as_str(),
             Some("json")
         );
         let global_yaml: Value =
             serde_norway::from_str(&fs::read_to_string(&global).unwrap()).unwrap();
         assert_eq!(global_yaml["theme"].as_str(), Some("dark"));
-        assert_eq!(global_yaml["output"]["color"].as_bool(), Some(true));
+        assert_eq!(global_yaml["terminal"]["color"].as_bool(), Some(true));
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1658,7 +1893,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let global = dir.join("global.yaml");
         let project = dir.join("project.yaml");
-        fs::write(&global, "theme: dark\noutput:\n  color: false\n").unwrap();
+        fs::write(&global, "theme: dark\nterminal:\n  color: false\n").unwrap();
         fs::write(&project, "port: 8123\n").unwrap();
 
         save_ui_theme_to_paths(&global, &project, ThemePreference::Auto).unwrap();
@@ -1668,7 +1903,7 @@ mod tests {
         let project_yaml: Value =
             serde_norway::from_str(&fs::read_to_string(&project).unwrap()).unwrap();
         assert_eq!(global_yaml["theme"].as_str(), Some("auto"));
-        assert_eq!(global_yaml["output"]["color"].as_bool(), Some(false));
+        assert_eq!(global_yaml["terminal"]["color"].as_bool(), Some(false));
         assert_eq!(project_yaml["port"].as_u64(), Some(8123));
         assert!(project_yaml.get("theme").is_none());
         fs::remove_dir_all(&dir).unwrap();
@@ -1707,13 +1942,22 @@ mod tests {
     }
 
     #[test]
-    fn log_formats_accept_text_and_json_and_ignore_unknown_values() {
+    fn protocol_log_config_reads_new_format_keys_and_safe_names() {
+        let value: Value = serde_norway::from_str(
+            "logging:\n  protocol:\n    http:\n      access:\n        file: web-access.log\n        format: json\n        rotate: daily\n      error:\n        file: web-error.log\n        format: standard\n",
+        ).unwrap();
+        let layer = parse_layer(&value);
+        assert_eq!(layer.logging_access.file.as_deref(), Some("web-access.log"));
+        assert_eq!(layer.logging_access.format.as_deref(), Some("json"));
+        assert_eq!(layer.logging_access.rotate.as_deref(), Some("daily"));
+        assert_eq!(layer.logging_error.file.as_deref(), Some("web-error.log"));
+        assert_eq!(layer.logging_error.format.as_deref(), Some("standard"));
         assert_eq!(
             log_format(
-                Some(" JSON ".into()),
+                Some("json".into()),
                 None,
                 "combined",
-                "log.protocol.http.access.type"
+                "logging.protocol.http.access.format"
             ),
             "json"
         );
@@ -1722,83 +1966,41 @@ mod tests {
                 Some("text".into()),
                 None,
                 "combined",
-                "log.protocol.http.access.type"
-            ),
-            "text"
-        );
-        assert_eq!(
-            log_format(
-                Some("custom".into()),
-                None,
-                "combined",
-                "log.protocol.http.access.type"
+                "logging.protocol.http.access.format"
             ),
             "combined"
         );
-    }
-
-    #[test]
-    fn protocol_log_config_reads_file_and_type_and_rejects_unsafe_names() {
-        let value: Value = serde_norway::from_str(
-            "log:\n  protocol:\n    http:\n      access:\n        file: web-access.log\n        type: json\n        rotate: daily\n        keep: 7d\n      error:\n        file: web-error.log\n        type: standard\n",
-        )
-        .unwrap();
-        let layer = parse_layer(&value);
-        assert_eq!(layer.logging_access.file.as_deref(), Some("web-access.log"));
-        assert_eq!(layer.logging_access.format.as_deref(), Some("json"));
-        assert_eq!(layer.logging_access.rotate.as_deref(), Some("daily"));
-        assert_eq!(layer.logging_access.keep.as_deref(), Some("7d"));
-        assert_eq!(layer.logging_error.file.as_deref(), Some("web-error.log"));
-        assert_eq!(layer.logging_error.format.as_deref(), Some("standard"));
         assert_eq!(
             log_file_name(
                 Some("../outside.log".into()),
                 None,
                 "safe.log".into(),
-                "log.protocol.http.access.file"
+                "logging.protocol.http.access.file"
             ),
             "safe.log"
         );
     }
 
     #[test]
-    fn legacy_logging_protocol_config_remains_accepted() {
+    fn general_log_config_uses_global_retention_and_compression() {
         let value: Value = serde_norway::from_str(
-            "logging:\n  protocol:\n    http:\n      access:\n        file: legacy-access.log\n",
-        )
-        .unwrap();
-        let layer = parse_layer(&value);
-        assert_eq!(
-            layer.logging_access.file.as_deref(),
-            Some("legacy-access.log")
-        );
-    }
-
-    #[test]
-    fn general_log_config_reads_level_formats_and_compression() {
-        let value: Value = serde_norway::from_str(
-            "log:\n  level: debug\n  rotate: daily\n  keep: 4\n  app:\n    file: events.log\n    type: json\n    compress: true\n  error:\n    file: failures.log\n    type: text\n    compress: false\n",
-        )
-        .unwrap();
+            "logging:\n  level: debug\n  rotate: daily\n  retention: 4\n  compress: true\n  app_log:\n    file: events.log\n  error_log:\n    file: failures.log\n",
+        ).unwrap();
         let layer = parse_layer(&value);
         assert_eq!(layer.log_level.as_deref(), Some("debug"));
         assert_eq!(layer.log_rotate.as_deref(), Some("daily"));
-        assert_eq!(layer.log_keep.as_deref(), Some("4"));
+        assert_eq!(layer.log_retention.as_deref(), Some("4"));
+        assert_eq!(layer.log_compress, Some(true));
         assert_eq!(layer.app_log.file.as_deref(), Some("events.log"));
-        assert_eq!(layer.app_log.format.as_deref(), Some("json"));
-        assert_eq!(layer.app_log.compress, Some(true));
         assert_eq!(layer.app_error_log.file.as_deref(), Some("failures.log"));
-        assert_eq!(layer.app_error_log.compress, Some(false));
     }
 
     #[test]
-    fn general_log_options_merge_project_over_global_values() {
+    fn general_log_options_use_constant_text_format() {
         let global = LogStreamLayer {
             file: Some("global-events.log".to_string()),
-            format: Some("json".to_string()),
             rotate: Some("daily".to_string()),
-            keep: Some("3".to_string()),
-            compress: Some(true),
+            ..Default::default()
         };
         let project = LogStreamLayer {
             file: Some("project-events.log".to_string()),
@@ -1808,27 +2010,26 @@ mod tests {
             &project,
             &global,
             "app.log",
-            "text",
             "weekly,50MB",
-            "none",
-            "log.app",
+            "5",
+            true,
+            "logging.app_log",
         );
         assert_eq!(resolved.file, "project-events.log");
-        assert_eq!(resolved.format, "json");
+        assert_eq!(resolved.format, "text");
         assert_eq!(resolved.rotate, "daily");
-        assert_eq!(resolved.keep, "3");
+        assert_eq!(resolved.retention, "5");
         assert!(resolved.compress);
     }
 
     #[test]
-    fn protocol_log_streams_inherit_global_and_project_rotation_settings() {
+    fn protocol_logs_inherit_global_rotation_and_retention() {
         let dir = unique_dir("protocol-log-rotation");
         let config_home = unique_dir("protocol-log-rotation-config-home");
         fs::create_dir_all(&dir).unwrap();
         fs::create_dir_all(&config_home).unwrap();
         let previous_config_home = std::env::var_os("XDG_CONFIG_HOME");
         unsafe { std::env::set_var("XDG_CONFIG_HOME", &config_home) };
-
         let overrides = CliOverrides {
             base_dir: Some(dir.clone()),
             ..Default::default()
@@ -1836,32 +2037,23 @@ mod tests {
         let (global_path, project_path) = config_paths(&overrides);
         fs::create_dir_all(global_path.parent().unwrap()).unwrap();
         fs::create_dir_all(project_path.parent().unwrap()).unwrap();
-        fs::write(&global_path, "log:\n  rotate: daily\n  keep: 4\n").unwrap();
+        fs::write(&global_path, "logging:\n  rotate: daily\n  retention: 4\n").unwrap();
+        fs::write(&project_path, "logging:\n  rotate: monthly\n  retention: 2\n  protocol:\n    http:\n      access:\n        rotate: yearly\n").unwrap();
+        let resolved = load(&overrides, false).unwrap();
+        assert_eq!(resolved.logging_access_rotate, "yearly");
+        assert_eq!(resolved.logging_error_rotate, "monthly");
+        assert_eq!(resolved.log_retention, "2");
         fs::write(
             &project_path,
-            "log:\n  rotate: monthly\n  keep: 2\n  protocol:\n    http:\n      access:\n        rotate: hourly\n        keep: forever\n",
+            "logging:\n  protocol:\n    http:\n      access:\n        rotate: yearly\n",
         )
         .unwrap();
-
-        let project_resolved = load(&overrides, false).unwrap();
-        assert_eq!(project_resolved.logging_access_rotate, "hourly");
-        assert_eq!(project_resolved.logging_access_keep, "forever");
-        assert_eq!(project_resolved.logging_error_rotate, "monthly");
-        assert_eq!(project_resolved.logging_error_keep, "2");
-
-        fs::write(
-            &project_path,
-            "log:\n  protocol:\n    http:\n      access:\n        rotate: hourly\n",
-        )
-        .unwrap();
-        let global_resolved = load(&overrides, false).unwrap();
-        assert_eq!(global_resolved.logging_access_rotate, "hourly");
-        assert_eq!(global_resolved.logging_access_keep, "4");
-        assert_eq!(global_resolved.logging_error_rotate, "daily");
-        assert_eq!(global_resolved.logging_error_keep, "4");
-
-        if let Some(previous_config_home) = previous_config_home {
-            unsafe { std::env::set_var("XDG_CONFIG_HOME", previous_config_home) };
+        let resolved = load(&overrides, false).unwrap();
+        assert_eq!(resolved.logging_access_rotate, "yearly");
+        assert_eq!(resolved.logging_error_rotate, "daily");
+        assert_eq!(resolved.log_retention, "4");
+        if let Some(previous) = previous_config_home {
+            unsafe { std::env::set_var("XDG_CONFIG_HOME", previous) };
         } else {
             unsafe { std::env::remove_var("XDG_CONFIG_HOME") };
         }
@@ -1909,11 +2101,11 @@ mod tests {
             serde_norway::from_str(&fs::read_to_string(&resolved.project_config_path).unwrap())
                 .unwrap();
         assert_eq!(
-            generated["log"]["protocol"]["http"]["access"]["file"].as_str(),
+            generated["logging"]["protocol"]["http"]["access"]["file"].as_str(),
             Some(resolved.logging_access_file.as_str())
         );
         assert_eq!(
-            generated["log"]["protocol"]["http"]["access"]["type"].as_str(),
+            generated["logging"]["protocol"]["http"]["access"]["format"].as_str(),
             Some("combined")
         );
 

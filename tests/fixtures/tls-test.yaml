@@ -1,3 +1,4 @@
+template_version: "202612301451"
 tls:
   enabled: true
 fqdn: localhost

@@ -19,7 +19,7 @@ pub const LICENSE_TEXT: &str = include_str!("../LICENSE.md");
 
 /// Built-in YAML configuration template — included in the binary so first
 /// run never needs a file copied from outside the executable.
-pub const DEFAULT_CONFIG_YAML: &str = include_str!("../assets/default-config.yaml");
+pub const DEFAULT_CONFIG_YAML: &str = include_str!("data/default-config.yaml");
 
 #[cfg(test)]
 mod tests {

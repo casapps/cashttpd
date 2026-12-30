@@ -863,7 +863,7 @@ mod tests {
     }
 
     fn tempdir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cashttpd-ssi-{name}-{}", std::process::id()));
+        let dir = crate::common::test_support::unique_dir(&format!("ssi-{name}"));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

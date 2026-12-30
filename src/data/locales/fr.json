@@ -372,7 +372,7 @@
       "listener_not_created": "l’écouteur sidecar n’a pas été créé alors qu’il est activé",
       "listener_missing": "l’écouteur sidecar est absent alors qu’il est activé"
     },
-    "connection_error": "erreur de connexion depuis {address} : {error}",
+    "connection_error": "erreur de connexion : {error}",
     "accept_error": "erreur d’acceptation de connexion : {error}",
     "shutdown": {
       "timeout": "délai d’arrêt normal dépassé ; annulation des connexions actives",
@@ -432,7 +432,7 @@
         "other": "Erreur"
       }
     },
-    "request_error": "Erreur de requête depuis {address} : {error}"
+    "request_error": "Erreur de requête : {error}"
   },
   "common": {
     "enabled": "activé",

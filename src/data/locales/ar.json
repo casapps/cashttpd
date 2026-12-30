@@ -399,7 +399,7 @@
       "listener_not_created": "لم يتم إنشاء مستمع الملحق الجانبي رغم تفعيله",
       "listener_missing": "مستمع الملحق الجانبي مفقود رغم تفعيله"
     },
-    "connection_error": "خطأ اتصال من {address}: {error}",
+    "connection_error": "خطأ اتصال: {error}",
     "accept_error": "خطأ في قبول الاتصال: {error}",
     "shutdown": {
       "timeout": "انتهت مهلة الإيقاف السلس؛ جارٍ إلغاء الاتصالات النشطة",
@@ -459,7 +459,7 @@
         "other": "خطأ"
       }
     },
-    "request_error": "خطأ في الطلب من {address}: {error}"
+    "request_error": "خطأ في الطلب: {error}"
   },
   "common": {
     "enabled": "مفعّل",

@@ -1,6 +1,6 @@
 # Project Audit
 
-Started: 2026-12-27
+Started: 2026-12-30
 
 ## Pass 1: Security
 
@@ -21,7 +21,7 @@ Started: 2026-12-27
 
 ## Pass 5: Spec Compliance
 
-- [x] Finish the AI.md requirement walk and verify requirements against the current code, docs, workflows, and nested instructions. Current AI.md template issues found during the walk are recorded in the external template tracker.
+- [x] Re-read the live AI.md after its updates and verify the applicable rules against current code, documentation, workflows, and nested instructions. The prior PART 14 reference was removed. The current terminal-color wording conflict (PART 7 lines 1763/1793 versus 1828) is logged in the user-designated `~/Projects/github/claudemgr/TODO.TEMPLATES.md`; implementation follows `terminal.color` and `terminal.emoji`.
 
 ## Pass 6: Code Flow Trace
 
@@ -39,17 +39,23 @@ Started: 2026-12-27
 - Moved generated license-check output to project-scoped temporary directories, enabled all-features attribution generation, and aligned provider jobs with the normalized license-content comparison.
 - Updated the AWS-LC TLS setup to install the provider once at startup and use its default key-exchange ordering; removed the obsolete `prefer-post-quantum` feature.
 - Updated the Rust terminal dependency stack and refreshed the lockfile and generated third-party license attributions.
-- Implemented the current `log` schema for general application and error streams, HTTP access and error streams, unique safe log filenames, project-over-global settings, and compressed rotated logs. Protocol streams inherit global rotation and retention defaults unless a stream overrides them.
+- Implemented the current `logging` schema for general application and error streams, HTTP access and error streams, unique safe log filenames, project-over-global settings, shared retention and compression, and rotated files under `log_dir/old/`. General application and error records use the constant `text` format.
 - Made Compose image references and build arguments follow the declared project identity, and updated interoperability paths and temporary directories to use project variables.
 - Added workflow-policy regression tests for Compose local-build aliases and license text normalization; all five provider configurations use the shared checker and normalizer.
 - Changed the Compose health probe to parse `/server/healthz` and assert the full healthy state; added a degradation test that asserts the missing proxy-child cause.
+- Added stable event IDs to server, proxy, sidecar, HTTP/3, and configuration logs. Access logs retain the client IP and required request fields while redacting sensitive query values, and diagnostic snapshots omit sensitive request details.
+- Routed unit-test temporary data through project-scoped run directories derived from `IDEA.md`, and kept Cargo target output outside the checkout.
+- Updated all provider workflows to stage uploaded artifacts under `binaries/`, remove staging files in GitHub/Gitea/Forgejo jobs, and restore GitLab/Jenkins artifact ownership from their cleanup handlers. Image-scan builds now pull fresh bases and disable cache.
+- Updated the six-target release paths to use external Cargo target directories, preserve uploaded release artifacts, and verify checksums and static linkage.
+- Raised the D-Bus portal dependency to patched `zbus 6.10.0` for RUSTSEC-2026-0740 and regenerated the marked third-party license section from the current lockfile.
+- Added timestamp round-trip coverage at the current AI.md epoch boundary and container-output ownership regression checks for the provider workflows.
 
 ## Final verification
 
 - `cargo fmt --all --check` and workspace Clippy pass in the Rust toolchain container.
-- `make test` passes all 251 tests, the coverage threshold, parsed sidecar health, HTTP/TLS interop, and shell-completion checks.
+- `make test` passes all 255 Rust tests, the coverage threshold, eight workflow helper tests, parsed sidecar health, HTTP/TLS interop, and shell-completion checks.
 - Workspace Clippy passes with all targets and features and warnings denied.
-- `make release` passes Linux, Windows, and macOS artifacts for x86_64 and ARM64, including static-link checks. Both checksum manifests validate all six binaries and `version.txt`.
-- `cargo audit`, `cargo deny`, and `cargo doc --workspace --no-deps` pass. `cargo deny` reports non-fatal duplicate-version and unmatched-allowlist warnings.
-- The default dependency tree contains no `ring`; the workflow-pin checker, YAML parsing, targeted `act` job listing, and `act` license-compliance job pass.
-- The generated license block matches after normalizing upstream CRLF, trailing whitespace, and trailing blank lines; each provider's license-check shell block passes syntax validation.
+- `make release` builds all six Linux, Windows, and macOS x86_64/ARM64 artifacts and passes static-link checks and aggregate checksums.
+- `cargo audit`, `cargo deny check licenses advisories bans sources`, and `cargo doc --workspace --no-deps` pass with the patched D-Bus dependency.
+- The workflow-pin checker, YAML parsing for all provider workflows, `act --list` for GitHub CI and release workflows, ShellCheck, and shfmt pass.
+- The generated license block matches after normalization, including the `yaml-edit` dependency, and provider ownership cleanup has dedicated regression tests.

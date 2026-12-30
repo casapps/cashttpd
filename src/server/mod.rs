@@ -317,15 +317,17 @@ pub fn run(
         quiet,
         &opts.logging_access_format,
         &opts.logging_access_rotate,
-        &opts.logging_access_keep,
+        &opts.log_retention,
+        opts.log_compress,
         &opts.logging_error_format,
         &opts.logging_error_rotate,
-        &opts.logging_error_keep,
+        &opts.log_retention,
+        opts.log_compress,
         &opts.app_log,
         &opts.app_error_log,
         &opts.log_level,
     ));
-    logger.app_event("info", "server started");
+    logger.app_event(event_ids::SERVER_STARTED, "info", "server started");
 
     let banner = crate::common::i18n::message(
         "server.startup.listening",
@@ -381,14 +383,17 @@ pub fn run(
                 proxy_child = Some(child);
             }
             Err(err) => {
-                logger.error(&crate::common::i18n::message(
-                    "server.proxy.start_failed",
-                    &[
-                        ("kind", &target.kind),
-                        ("command", &target.command),
-                        ("error", &err.to_string()),
-                    ],
-                ));
+                logger.error_event(
+                    event_ids::PROXY_START_FAILED,
+                    &crate::common::i18n::message(
+                        "server.proxy.start_failed",
+                        &[
+                            ("kind", &target.kind),
+                            ("command", &target.command),
+                            ("error", &err.to_string()),
+                        ],
+                    ),
+                );
             }
         }
     }
@@ -473,18 +478,24 @@ pub fn run(
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .logger
-                        .error(&crate::common::i18n::message(
-                            "server.sidecar.stopped",
-                            &[("error", &err.to_string())],
-                        )),
+                        .error_event(
+                            event_ids::SIDECAR_STOPPED,
+                            &crate::common::i18n::message(
+                                "server.sidecar.stopped",
+                                &[("error", &err.to_string())],
+                            ),
+                        ),
                     Err(err) => runtime
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .logger
-                        .error(&crate::common::i18n::message(
-                            "server.sidecar.task_failed",
-                            &[("error", &err.to_string())],
-                        )),
+                        .error_event(
+                            event_ids::SIDECAR_TASK_FAILED,
+                            &crate::common::i18n::message(
+                                "server.sidecar.task_failed",
+                                &[("error", &err.to_string())],
+                            ),
+                        ),
                 }
                 sidecar_stop.take();
             }
@@ -532,10 +543,13 @@ pub fn run(
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .logger
-                                .error(&crate::common::i18n::message(
-                                    "server.sidecar.restart_failed",
-                                    &[("error", &error.to_string())],
-                                ));
+                                .error_event(
+                                    event_ids::SIDECAR_RESTART_FAILED,
+                                    &crate::common::i18n::message(
+                                        "server.sidecar.restart_failed",
+                                        &[("error", &error.to_string())],
+                                    ),
+                                );
                         }
                         if let Some(bound) = sidecar_runtime.bound.as_ref() {
                             let (sidecar_listener, tokens) = bound.clone_parts()?;
@@ -611,10 +625,13 @@ pub fn run(
                     connections.spawn(async move {
                         let logger = Arc::clone(&ctx.state.logger);
                         if let Err(err) = serve_tcp_connection(stream, addr, ctx).await {
-                            logger.error(&crate::common::i18n::message(
-                                "server.connection_error",
-                                &[("address", &addr.to_string()), ("error", &err.to_string())],
-                            ));
+                            logger.error_event(
+                                event_ids::HTTP_CONNECTION_FAILED,
+                                &crate::common::i18n::message(
+                                    "server.connection_error",
+                                    &[("error", &err.to_string())],
+                                ),
+                            );
                         }
                     });
                 }
@@ -624,10 +641,13 @@ pub fn run(
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .logger
-                        .error(&crate::common::i18n::message(
-                            "server.accept_error",
-                            &[("error", &err.to_string())],
-                        ));
+                        .error_event(
+                            event_ids::HTTP_ACCEPT_FAILED,
+                            &crate::common::i18n::message(
+                                "server.accept_error",
+                                &[("error", &err.to_string())],
+                            ),
+                        );
                 }
             }
         }
@@ -646,18 +666,24 @@ pub fn run(
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .logger
-                    .error(&crate::common::i18n::message(
-                        "server.sidecar.stopped",
-                        &[("error", &err.to_string())],
-                    )),
+                    .error_event(
+                        event_ids::SIDECAR_STOPPED,
+                        &crate::common::i18n::message(
+                            "server.sidecar.stopped",
+                            &[("error", &err.to_string())],
+                        ),
+                    ),
                 Err(err) => runtime
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .logger
-                    .error(&crate::common::i18n::message(
-                        "server.sidecar.task_failed",
-                        &[("error", &err.to_string())],
-                    )),
+                    .error_event(
+                        event_ids::SIDECAR_TASK_FAILED,
+                        &crate::common::i18n::message(
+                            "server.sidecar.task_failed",
+                            &[("error", &err.to_string())],
+                        ),
+                    ),
             }
         }
 
@@ -675,7 +701,10 @@ pub fn run(
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .logger
-                .error(crate::common::i18n::text("server.shutdown.timeout"));
+                .error_event(
+                    event_ids::SERVER_SHUTDOWN_TIMEOUT,
+                    crate::common::i18n::text("server.shutdown.timeout"),
+                );
             connections.abort_all();
             while connections.join_next().await.is_some() {}
         }
@@ -713,7 +742,7 @@ pub fn run(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .logger
-        .app_event("info", "server stopped");
+        .app_event(event_ids::SERVER_STOPPED, "info", "server stopped");
 
     Ok(())
 }
@@ -803,10 +832,13 @@ fn spawn_http3(
     let addr = match accept.local_addr() {
         Ok(addr) => addr,
         Err(err) => {
-            state.logger.error(&crate::common::i18n::message(
-                "server.http3.listener_not_started",
-                &[("error", &err.to_string())],
-            ));
+            state.logger.error_event(
+                event_ids::HTTP3_LISTENER_START_FAILED,
+                &crate::common::i18n::message(
+                    "server.http3.listener_not_started",
+                    &[("error", &err.to_string())],
+                ),
+            );
             return None;
         }
     };
@@ -821,10 +853,13 @@ fn spawn_http3(
             // A failed QUIC bind is not fatal: HTTP/1.1 and HTTP/2 are still
             // being served on TCP. It is recorded rather than swallowed so
             // the reason shows up in TUI diagnostics.
-            state.logger.error(&crate::common::i18n::message(
-                "server.http3.listener_not_started_on",
-                &[("address", &addr.to_string()), ("error", &err.to_string())],
-            ));
+            state.logger.error_event(
+                event_ids::HTTP3_LISTENER_BIND_FAILED,
+                &crate::common::i18n::message(
+                    "server.http3.listener_not_started_on",
+                    &[("address", &addr.to_string()), ("error", &err.to_string())],
+                ),
+            );
             stats.record_issue(
                 info::IssueKind::TlsIssue,
                 "/",
@@ -940,11 +975,11 @@ fn config_needs_logger_reopen(old: &ServeOptions, new: &ServeOptions) -> bool {
         || old.logging_access_file != new.logging_access_file
         || old.logging_access_format != new.logging_access_format
         || old.logging_access_rotate != new.logging_access_rotate
-        || old.logging_access_keep != new.logging_access_keep
+        || old.log_retention != new.log_retention
         || old.logging_error_file != new.logging_error_file
         || old.logging_error_format != new.logging_error_format
         || old.logging_error_rotate != new.logging_error_rotate
-        || old.logging_error_keep != new.logging_error_keep
+        || old.log_compress != new.log_compress
         || old.log_level != new.log_level
         || old.app_log != new.app_log
         || old.app_error_log != new.app_error_log
@@ -1027,7 +1062,9 @@ fn apply_reload_inner(
                 "server.reload.failed",
                 &[("error", &err.to_string())],
             );
-            current.logger.error(&msg);
+            current
+                .logger
+                .error_event(event_ids::CONFIG_RELOAD_FAILED, &msg);
             stats.record_issue(
                 info::IssueKind::ConfigReloadIssue,
                 "/",
@@ -1048,7 +1085,9 @@ fn apply_reload_inner(
             "server.reload.validation_failed",
             &[("error", &err.to_string())],
         );
-        current.logger.error(&message);
+        current
+            .logger
+            .error_event(event_ids::CONFIG_RELOAD_VALIDATION_FAILED, &message);
         stats.record_issue(
             info::IssueKind::ConfigReloadIssue,
             "/",
@@ -1146,7 +1185,9 @@ fn apply_reload_inner(
                     "server.reload.tls_failed",
                     &[("error", &err.to_string())],
                 );
-                current.logger.error(&message);
+                current
+                    .logger
+                    .error_event(event_ids::CONFIG_RELOAD_TLS_FAILED, &message);
                 stats.record_issue(
                     info::IssueKind::TlsIssue,
                     "/",
@@ -1217,10 +1258,12 @@ fn apply_reload_inner(
                 quiet,
                 &new_opts.logging_access_format,
                 &new_opts.logging_access_rotate,
-                &new_opts.logging_access_keep,
+                &new_opts.log_retention,
+                new_opts.log_compress,
                 &new_opts.logging_error_format,
                 &new_opts.logging_error_rotate,
-                &new_opts.logging_error_keep,
+                &new_opts.log_retention,
+                new_opts.log_compress,
                 &new_opts.app_log,
                 &new_opts.app_error_log,
                 &new_opts.log_level,
@@ -1237,11 +1280,11 @@ fn apply_reload_inner(
                 new_opts.logging_access_file = current.opts.logging_access_file.clone();
                 new_opts.logging_access_format = current.opts.logging_access_format.clone();
                 new_opts.logging_access_rotate = current.opts.logging_access_rotate.clone();
-                new_opts.logging_access_keep = current.opts.logging_access_keep.clone();
+                new_opts.log_retention = current.opts.log_retention.clone();
                 new_opts.logging_error_file = current.opts.logging_error_file.clone();
                 new_opts.logging_error_format = current.opts.logging_error_format.clone();
                 new_opts.logging_error_rotate = current.opts.logging_error_rotate.clone();
-                new_opts.logging_error_keep = current.opts.logging_error_keep.clone();
+                new_opts.log_compress = current.opts.log_compress;
                 current.logger.clone()
             }
         }
@@ -1265,15 +1308,17 @@ fn apply_reload_inner(
     } else {
         ""
     };
-    logger.error(&crate::common::i18n::message(
-        "server.reload.applied",
-        &[("listener", listener)],
-    ));
+    logger.app_event(
+        event_ids::CONFIG_RELOAD_APPLIED,
+        "info",
+        &crate::common::i18n::message("server.reload.applied", &[("listener", listener)]),
+    );
     for warning in &warnings {
-        logger.error(&crate::common::i18n::message(
-            "server.reload.warning",
-            &[("warning", warning)],
-        ));
+        logger.app_event(
+            event_ids::CONFIG_RELOAD_WARNING,
+            "warn",
+            &crate::common::i18n::message("server.reload.warning", &[("warning", warning)]),
+        );
         stats.record_issue(
             info::IssueKind::ConfigReloadIssue,
             "/",
@@ -1704,10 +1749,13 @@ async fn dispatch(
             // peer's, and is reported as such instead of dropping the
             // connection with no response at all (which is what the
             // blocking implementation did).
-            ctx.state.logger.error(&crate::common::i18n::message(
-                "server.request_error",
-                &[("address", client), ("error", &err.to_string())],
-            ));
+            ctx.state.logger.error_event(
+                event_ids::HTTP_REQUEST_FAILED,
+                &crate::common::i18n::message(
+                    "server.request_error",
+                    &[("error", &err.to_string())],
+                ),
+            );
             respond_error(500, request, &ctx.state.opts).unwrap_or_else(|_| {
                 let mut fallback = Response::new(full_body(Bytes::new()));
                 *fallback.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
@@ -3482,6 +3530,28 @@ struct Logger {
     log_level: String,
 }
 
+mod event_ids {
+    pub const SERVER_STARTED: &str = "server.started";
+    pub const SERVER_STOPPED: &str = "server.stopped";
+    pub const SERVER_SHUTDOWN_TIMEOUT: &str = "server.shutdown_timeout";
+    pub const PROXY_START_FAILED: &str = "proxy.start_failed";
+    pub const SIDECAR_STOPPED: &str = "sidecar.stopped";
+    pub const SIDECAR_TASK_FAILED: &str = "sidecar.task_failed";
+    pub const SIDECAR_RESTART_FAILED: &str = "sidecar.restart_failed";
+    pub const HTTP_CONNECTION_FAILED: &str = "http.connection_failed";
+    pub const HTTP_ACCEPT_FAILED: &str = "http.accept_failed";
+    pub const HTTP_REQUEST_FAILED: &str = "http.request_failed";
+    pub const HTTP3_LISTENER_START_FAILED: &str = "http3.listener_start_failed";
+    pub const HTTP3_LISTENER_BIND_FAILED: &str = "http3.listener_bind_failed";
+    pub const HTTP3_CONNECTION_FAILED: &str = "http3.connection_failed";
+    pub const HTTP3_STREAM_FAILED: &str = "http3.stream_failed";
+    pub const CONFIG_RELOAD_FAILED: &str = "config.reload_failed";
+    pub const CONFIG_RELOAD_VALIDATION_FAILED: &str = "config.reload_validation_failed";
+    pub const CONFIG_RELOAD_TLS_FAILED: &str = "config.reload_tls_failed";
+    pub const CONFIG_RELOAD_APPLIED: &str = "config.reload_applied";
+    pub const CONFIG_RELOAD_WARNING: &str = "config.reload_warning";
+}
+
 impl Logger {
     #[cfg(test)]
     fn open(log_dir: &Path, name: &str, _quiet: bool) -> Self {
@@ -3492,10 +3562,12 @@ impl Logger {
             false,
             "combined",
             "weekly,50MB",
-            "none",
+            "0",
+            true,
             "standard",
             "weekly,50MB",
-            "none",
+            "0",
+            true,
             &crate::config::LogOptions::application(),
             &crate::config::LogOptions::error(),
             "debug",
@@ -3516,25 +3588,37 @@ impl Logger {
         access_format: &str,
         access_rotate: &str,
         access_keep: &str,
+        access_compress: bool,
         error_format: &str,
         error_rotate: &str,
         error_keep: &str,
+        error_compress: bool,
         app_log: &crate::config::LogOptions,
         app_error_log: &crate::config::LogOptions,
         log_level: &str,
     ) -> Self {
-        let access = LogStream::open(log_dir.join(access_file), access_rotate, access_keep, false);
-        let error = LogStream::open(log_dir.join(error_file), error_rotate, error_keep, false);
+        let access = LogStream::open(
+            log_dir.join(access_file),
+            access_rotate,
+            access_keep,
+            access_compress,
+        );
+        let error = LogStream::open(
+            log_dir.join(error_file),
+            error_rotate,
+            error_keep,
+            error_compress,
+        );
         let app = LogStream::open(
             log_dir.join(&app_log.file),
             &app_log.rotate,
-            &app_log.keep,
+            &app_log.retention,
             app_log.compress,
         );
         let app_error = LogStream::open(
             log_dir.join(&app_error_log.file),
             &app_error_log.rotate,
-            &app_error_log.keep,
+            &app_error_log.retention,
             app_error_log.compress,
         );
         Self {
@@ -3550,18 +3634,17 @@ impl Logger {
         }
     }
 
-    // Preserves Apache combined field order while redacting request data per
-    // AI.md PART 14 "Protocol Logging".
+    // Preserves the selected access format while removing sensitive query values.
     #[allow(clippy::too_many_arguments)]
     fn access(
         &self,
-        _client: &str,
+        client: &str,
         method: &str,
         path: &str,
         version: &str,
         status: u16,
         bytes: u64,
-        _headers: &HashMap<String, String>,
+        headers: &HashMap<String, String>,
     ) {
         let now = format_http_date(
             SystemTime::now()
@@ -3571,40 +3654,45 @@ impl Logger {
         );
         let line = access_log_line(
             &self.access_format,
-            "-",
+            client,
             &now,
             method,
-            if path.starts_with('/') { "/*" } else { "-" },
+            path,
             version,
             status,
             bytes,
-            "-",
-            "-",
+            headers.get("referer").map(String::as_str).unwrap_or("-"),
+            headers.get("user-agent").map(String::as_str).unwrap_or("-"),
         );
         if let Ok(mut guard) = self.access.lock() {
             guard.write_line(&line);
         }
     }
 
-    fn error(&self, message: &str) {
+    fn error_event(&self, event_id: &str, message: &str) {
+        self.write_error(Some(event_id), message);
+    }
+
+    fn write_error(&self, event_id: Option<&str>, message: &str) {
         let now = format_http_date(
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0),
         );
-        let line = error_log_line(&self.error_format, &now, message);
+        let line = error_log_line(&self.error_format, &now, message, event_id);
         eprint!("{line}");
         if let Ok(mut guard) = self.error.lock() {
             guard.write_line(&line);
         }
-        let general_line = application_log_line(&self.app_error_format, "error", &now, message);
+        let general_line =
+            application_log_line(&self.app_error_format, "error", &now, message, event_id);
         if let Ok(mut guard) = self.app_error.lock() {
             guard.write_line(&general_line);
         }
     }
 
-    fn app_event(&self, level: &str, message: &str) {
+    fn app_event(&self, event_id: &str, level: &str, message: &str) {
         if log_level_rank(level) < log_level_rank(&self.log_level) {
             return;
         }
@@ -3614,7 +3702,7 @@ impl Logger {
                 .map(|d| d.as_secs())
                 .unwrap_or(0),
         );
-        let line = application_log_line(&self.app_format, level, &now, message);
+        let line = application_log_line(&self.app_format, level, &now, message, Some(event_id));
         if let Ok(mut guard) = self.app.lock() {
             guard.write_line(&line);
         }
@@ -3643,18 +3731,21 @@ impl Logger {
 #[allow(clippy::too_many_arguments)]
 fn access_log_line(
     format: &str,
-    _host: &str,
+    host: &str,
     timestamp: &str,
     method: &str,
     path: &str,
     version: &str,
     status: u16,
     bytes: u64,
-    _referer: &str,
-    _user_agent: &str,
+    referer: &str,
+    user_agent: &str,
 ) -> String {
     let safe_method = info::safe_method(method);
-    let safe_path = if path.starts_with('/') { "/*" } else { "-" };
+    let safe_host = safe_client_ip(host);
+    let safe_path = redact_sensitive_query(path);
+    let safe_referer = redact_sensitive_query(referer);
+    let safe_user_agent = user_agent;
     let safe_version = if matches!(version, "HTTP/1.0" | "HTTP/1.1" | "HTTP/2" | "HTTP/3") {
         version
     } else {
@@ -3663,47 +3754,143 @@ fn access_log_line(
     if format == "json" {
         return serde_json::json!({
             "timestamp": timestamp,
-            "client": "-",
+            "client": safe_host,
             "method": safe_method,
             "path": safe_path,
             "protocol": safe_version,
             "status": status,
             "bytes": bytes,
-            "referer": "-",
-            "user_agent": "-",
+            "referer": safe_referer,
+            "user_agent": safe_user_agent,
         })
         .to_string()
             + "\n";
     }
     format!(
         "{} - - [{}] \"{} {} {}\" {} {} \"{}\" \"{}\"\n",
-        "-",
+        escape_log_field(&safe_host),
         escape_log_field(timestamp),
         escape_log_field(safe_method),
-        safe_path,
+        escape_log_field(&safe_path),
         safe_version,
         status,
         bytes,
-        "-",
-        "-",
+        escape_log_field(&safe_referer),
+        safe_user_agent,
     )
 }
 
-fn error_log_line(format: &str, timestamp: &str, message: &str) -> String {
+fn error_log_line(format: &str, timestamp: &str, message: &str, event_id: Option<&str>) -> String {
     if format == "json" {
         return serde_json::json!({
             "timestamp": timestamp,
             "level": "error",
             "message": message,
+            "event_id": event_id,
         })
         .to_string()
             + "\n";
     }
     format!(
-        "[{}] [error] {}\n",
+        "[{}] [error]{} {}\n",
         escape_log_field(timestamp),
+        event_id
+            .map(|id| format!(" [event_id={id}]"))
+            .unwrap_or_default(),
         escape_log_field(message)
     )
+}
+
+fn safe_client_ip(client: &str) -> String {
+    client
+        .parse::<std::net::SocketAddr>()
+        .map(|address| address.ip().to_string())
+        .or_else(|_| {
+            client
+                .parse::<std::net::IpAddr>()
+                .map(|address| address.to_string())
+        })
+        .unwrap_or_else(|_| "-".to_string())
+}
+
+fn redact_sensitive_query(value: &str) -> String {
+    let Some((prefix, query)) = value.split_once('?') else {
+        return value.to_string();
+    };
+    let (query, fragment) = query.split_once('#').unwrap_or((query, ""));
+    let redacted = query
+        .split('&')
+        .map(|part| {
+            let (key, query_value) = part.split_once('=').unwrap_or((part, ""));
+            let normalized = decode_query_key(key)
+                .to_ascii_lowercase()
+                .replace(['-', '.'], "_");
+            let sensitive = normalized.split('_').any(|part| {
+                matches!(
+                    part,
+                    "token"
+                        | "auth"
+                        | "authorization"
+                        | "password"
+                        | "passwd"
+                        | "secret"
+                        | "key"
+                        | "credential"
+                        | "session"
+                        | "signature"
+                        | "sig"
+                        | "jwt"
+                )
+            });
+            if sensitive && part.contains('=') {
+                format!("{key}=[redacted]")
+            } else if part.contains('=') {
+                format!("{key}={query_value}")
+            } else {
+                key.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("&");
+    let fragment = if fragment.is_empty() {
+        String::new()
+    } else {
+        format!("#{fragment}")
+    };
+    format!("{prefix}?{redacted}{fragment}")
+}
+
+fn decode_query_key(key: &str) -> String {
+    let bytes = key.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(high), Some(low)) =
+                (hex_value(bytes[index + 1]), hex_value(bytes[index + 2]))
+        {
+            decoded.push((high << 4) | low);
+            index += 3;
+        } else {
+            decoded.push(if bytes[index] == b'+' {
+                b' '
+            } else {
+                bytes[index]
+            });
+            index += 1;
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+fn hex_value(value: u8) -> Option<u8> {
+    match value {
+        b'0'..=b'9' => Some(value - b'0'),
+        b'a'..=b'f' => Some(value - b'a' + 10),
+        b'A'..=b'F' => Some(value - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn log_level_rank(level: &str) -> u8 {
@@ -3716,18 +3903,30 @@ fn log_level_rank(level: &str) -> u8 {
     }
 }
 
-fn application_log_line(format: &str, level: &str, timestamp: &str, message: &str) -> String {
+fn application_log_line(
+    format: &str,
+    level: &str,
+    timestamp: &str,
+    message: &str,
+    event_id: Option<&str>,
+) -> String {
     let message = message.replace(['\r', '\n'], " ");
     if format == "json" {
         serde_json::json!({
             "timestamp": timestamp,
             "level": level,
             "message": message,
+            "event_id": event_id,
         })
         .to_string()
             + "\n"
     } else {
-        format!("[{timestamp}] [{level}] {message}\n")
+        format!(
+            "[{timestamp}] [{level}]{} {message}\n",
+            event_id
+                .map(|id| format!(" [event_id={id}]"))
+                .unwrap_or_default()
+        )
     }
 }
 
@@ -3758,16 +3957,7 @@ pub(crate) mod tests {
     use std::net::TcpStream;
 
     fn unique_dir(name: &str) -> PathBuf {
-        let mut dir = std::env::temp_dir();
-        dir.push(format!(
-            "cashttpd-test-{name}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        dir
+        crate::common::test_support::unique_dir(name)
     }
 
     pub(crate) fn test_opts(base_dir: PathBuf) -> ServeOptions {
@@ -3775,7 +3965,7 @@ pub(crate) mod tests {
             base_dir,
             listen: "127.0.0.1".to_string(),
             port: 0,
-            log_dir: std::env::temp_dir(),
+            log_dir: crate::common::test_support::root(),
             debug: false,
             fqdn: None,
             tls_enabled: false,
@@ -3786,14 +3976,13 @@ pub(crate) mod tests {
             logging_access_file: "cashttpd_access.log".to_string(),
             logging_access_format: "combined".to_string(),
             logging_access_rotate: "weekly,50MB".to_string(),
-            logging_access_keep: "none".to_string(),
             logging_error_file: "cashttpd_error.log".to_string(),
             logging_error_format: "standard".to_string(),
             logging_error_rotate: "weekly,50MB".to_string(),
-            logging_error_keep: "none".to_string(),
             log_level: "debug".to_string(),
             log_rotate: "weekly,50MB".to_string(),
-            log_keep: "none".to_string(),
+            log_retention: "0".to_string(),
+            log_compress: true,
             app_log: crate::config::LogOptions::application(),
             app_error_log: crate::config::LogOptions::error(),
             theme: crate::config::ThemePreference::Dark,
@@ -3819,14 +4008,15 @@ pub(crate) mod tests {
         let dir = unique_dir("general-logging");
         std::fs::create_dir_all(&dir).unwrap();
         let logger = Logger::open(&dir, "service", false);
-        logger.app_event("info", "server started");
-        logger.error("listener could not reload");
+        logger.app_event(event_ids::SERVER_STARTED, "info", "server started");
+        logger.error_event(event_ids::CONFIG_RELOAD_FAILED, "listener could not reload");
 
         let app = std::fs::read_to_string(dir.join("app.log")).unwrap();
         let general_error = std::fs::read_to_string(dir.join("error.log")).unwrap();
         let protocol_error = std::fs::read_to_string(dir.join("service_error.log")).unwrap();
         assert!(app.contains("server started"));
         assert!(general_error.contains("listener could not reload"));
+        assert!(general_error.contains("config.reload_failed"));
         assert!(protocol_error.contains("listener could not reload"));
         drop(logger);
         std::fs::remove_dir_all(dir).unwrap();
@@ -3838,8 +4028,8 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut logger = Logger::open(&dir, "service", false);
         logger.log_level = "warn".to_string();
-        logger.app_event("info", "filtered event");
-        logger.app_event("warn", "visible event");
+        logger.app_event("test.filtered", "info", "filtered event");
+        logger.app_event("test.visible", "warn", "visible event");
 
         let contents = std::fs::read_to_string(dir.join("app.log")).unwrap();
         assert!(!contents.contains("filtered event"));
@@ -3849,25 +4039,32 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn access_log_json_format_redacts_request_fields() {
+    fn access_log_json_format_keeps_fields_and_redacts_sensitive_query_values() {
         let line = access_log_line(
             "json",
-            "127.0.0.1",
+            "127.0.0.1:8080",
             "now",
             "GET",
-            "/a\"b\nnext",
+            "/a?name=ok&api_key=hidden",
             "HTTP/1.1",
             200,
             3,
-            "",
-            "agent",
+            "https://example.test/?access_token=hidden",
+            "test-agent",
         );
         let value: serde_json::Value = serde_json::from_str(line.trim_end()).unwrap();
-        assert_eq!(value["client"], "-");
-        assert_eq!(value["path"], "/*");
-        assert_eq!(value["referer"], "-");
-        assert_eq!(value["user_agent"], "-");
+        assert_eq!(value["client"], "127.0.0.1");
+        assert_eq!(value["path"], "/a?name=ok&api_key=[redacted]");
+        assert_eq!(
+            value["referer"],
+            "https://example.test/?access_token=[redacted]"
+        );
+        assert_eq!(value["user_agent"], "test-agent");
         assert_eq!(value["status"], 200);
+        assert_eq!(
+            redact_sensitive_query("/?%61pi_key=encoded"),
+            "/?%61pi_key=[redacted]"
+        );
     }
 
     #[test]
@@ -3877,31 +4074,31 @@ pub(crate) mod tests {
             "127.0.0.1",
             "now",
             "GET",
-            "/safe\nforged-entry",
+            "/safe\nforged-entry?password=hidden",
             "HTTP/1.1",
             200,
             0,
             "",
             "agent\r\nforged",
         );
-        assert!(!line.contains("safe"));
-        assert!(!line.contains("forged-entry"));
-        assert!(!line.contains("forged"));
-        assert!(line.contains("\"GET /* HTTP/1.1\""));
+        assert!(line.contains("safe\\nforged-entry?password=[redacted]"));
+        assert!(!line.contains("hidden"));
+        assert!(line.contains("\"GET /safe\\nforged-entry?password=[redacted] HTTP/1.1\""));
     }
 
     #[test]
     fn error_log_json_format_preserves_message_as_json() {
-        let line = error_log_line("json", "now", "bad\nrequest");
+        let line = error_log_line("json", "now", "bad\nrequest", Some("config.reload_failed"));
         let value: serde_json::Value = serde_json::from_str(line.trim_end()).unwrap();
         assert_eq!(value["level"], "error");
         assert_eq!(value["message"], "bad\nrequest");
+        assert_eq!(value["event_id"], "config.reload_failed");
     }
 
     #[test]
     fn parse_cli_overrides_reads_all_flags() {
-        let dir = std::env::temp_dir().join("somewhere");
-        let log = std::env::temp_dir().join("logs");
+        let dir = unique_dir("somewhere");
+        let log = unique_dir("logs");
         let args = vec![
             "--listen".to_string(),
             "127.0.0.1".to_string(),
@@ -3940,7 +4137,7 @@ pub(crate) mod tests {
     /// random port with no error.
     #[test]
     fn parse_cli_overrides_reads_the_equals_form_identically() {
-        let dir = std::env::temp_dir().join("somewhere");
+        let dir = unique_dir("somewhere-equals");
         let args = vec![
             "--listen=127.0.0.1".to_string(),
             "--port=9090".to_string(),
@@ -3985,7 +4182,11 @@ pub(crate) mod tests {
                 opts: Arc::new(opts),
                 tls_config: None,
                 proxy_target: None,
-                logger: Arc::new(Logger::open(&std::env::temp_dir(), "test", true)),
+                logger: Arc::new(Logger::open(
+                    &crate::common::test_support::root(),
+                    "test",
+                    true,
+                )),
             }),
             stats: Arc::new(info::Stats::new("test")),
         }
@@ -4154,7 +4355,7 @@ pub(crate) mod tests {
     fn blocks_path_traversal_outside_base_dir() {
         let dir = unique_dir("traversal");
         fs::create_dir_all(&dir).unwrap();
-        let secret_parent = std::env::temp_dir();
+        let secret_parent = crate::common::test_support::root();
         let secret_name = format!(
             "cashttpd-test-secret-{}-{}",
             std::process::id(),
@@ -4822,7 +5023,7 @@ pub(crate) mod tests {
         assert!(!config_needs_logger_reopen(&base, &base));
 
         let mut dir_changed = base.clone();
-        dir_changed.log_dir = std::env::temp_dir().join("cashttpd-reload-elsewhere");
+        dir_changed.log_dir = unique_dir("reload-elsewhere");
         assert!(config_needs_logger_reopen(&base, &dir_changed));
 
         let mut rotate_changed = base.clone();
@@ -4830,7 +5031,7 @@ pub(crate) mod tests {
         assert!(config_needs_logger_reopen(&base, &rotate_changed));
 
         let mut keep_changed = base.clone();
-        keep_changed.logging_error_keep = "7d".to_string();
+        keep_changed.log_retention = "7d".to_string();
         assert!(config_needs_logger_reopen(&base, &keep_changed));
 
         let mut file_changed = base.clone();
@@ -4923,7 +5124,11 @@ pub(crate) mod tests {
         )
         .unwrap();
 
-        let logger = Arc::new(Logger::open(&std::env::temp_dir(), "reload-conflict", true));
+        let logger = Arc::new(Logger::open(
+            &unique_dir("reload-conflict"),
+            "reload-conflict",
+            true,
+        ));
         let runtime = Mutex::new(Arc::new(RuntimeState {
             opts: Arc::new(opts.clone()),
             tls_config: None,

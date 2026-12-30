@@ -30,6 +30,8 @@ jobs:
     container:
       image: casjaysdev/rust:latest
       options: "--user 0:0"
+    env:
+      CARGO_TARGET_DIR: /root/.local/tmp/${{ github.repository }}/rust/target
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
         with:
@@ -75,7 +77,7 @@ jobs:
             *-pc-windows-*) BIN="${PROJECT_NAME}.exe" ;;
             *)              BIN="$PROJECT_NAME" ;;
           esac
-          cp "target/$TARGET/release/$BIN" "binaries/$ARTIFACT"
+          cp "$CARGO_TARGET_DIR/$TARGET/release/$BIN" "binaries/$ARTIFACT"
 
       - name: Verify static linkage
         env:
@@ -85,7 +87,7 @@ jobs:
           PROJECT_NAME="${GITHUB_REPOSITORY##*/}"
           case "$TARGET" in
             *-unknown-linux-musl)
-              binary="target/$TARGET/release/$PROJECT_NAME"
+              binary="$CARGO_TARGET_DIR/$TARGET/release/$PROJECT_NAME"
               dynamic_output="$(readelf -d "$binary" 2>&1)"
               printf '%s\n' "$dynamic_output"
               if printf '%s\n' "$dynamic_output" | grep -q '(NEEDED)'; then
@@ -99,7 +101,7 @@ jobs:
               fi
               ;;
             *-apple-darwin)
-              dylibs="$(llvm23-otool -L "target/$TARGET/release/$PROJECT_NAME")"
+              dylibs="$(llvm23-otool -L "$CARGO_TARGET_DIR/$TARGET/release/$PROJECT_NAME")"
               printf '%s\n' "$dylibs"
               printf '%s\n' "$dylibs" | awk '
                 /^[[:space:]]*\/(System\/Library|usr\/lib)\// { next }
@@ -108,7 +110,7 @@ jobs:
               '
               ;;
             *-pc-windows-*)
-              dependencies="$(llvm23-objdump -p "target/$TARGET/release/${PROJECT_NAME}.exe")"
+              dependencies="$(llvm23-objdump -p "$CARGO_TARGET_DIR/$TARGET/release/${PROJECT_NAME}.exe")"
               printf '%s\n' "$dependencies"
               printf '%s\n' "$dependencies" | awk '
                 /DLL Name:/ {
@@ -128,6 +130,9 @@ jobs:
           name: ${{ github.event.repository.name }}-${{ matrix.target }}
           path: binaries/
           retention-days: 7
+      - name: Remove upload staging files
+        if: always()
+        run: if [ -d binaries ]; then rm -r -- binaries; fi
 
   release:
     needs: build
@@ -153,12 +158,16 @@ jobs:
           set -euo pipefail
           BUILD_EPOCH="$(date -u +%s)"
           docker run --rm --entrypoint sh \
+            --user "$(id -u):$(id -g)" \
+            -e CARGO_HOME=/tmp/cargo \
+            -e CARGO_TARGET_DIR=/tmp/cashttpd/rust/target \
             -e BUILD_EPOCH="$BUILD_EPOCH" \
             -e COMMIT_ID="$COMMIT_ID" \
             -e PROJECT_NAME="${GITHUB_REPOSITORY##*/}" \
             -e VERSION="$VERSION" \
             -v "$PWD:/work" -w /work casjaysdev/rust:latest -c '
               set -eu
+              mkdir -p "$CARGO_TARGET_DIR"
               case "$VERSION" in v*|V*) VERSION="${VERSION#?}" ;; esac
               export BUILD_EPOCH COMMIT_ID VERSION
               for target in \
@@ -182,7 +191,7 @@ jobs:
                 aarch64-apple-darwin; do
                 case "$target" in
                   *-unknown-linux-musl)
-                    binary="target/$target/release/$PROJECT_NAME"
+                    binary="$CARGO_TARGET_DIR/$target/release/$PROJECT_NAME"
                     dynamic_output="$(readelf -d "$binary" 2>&1)"
                     printf '%s\n' "$dynamic_output"
                     if printf '%s\n' "$dynamic_output" | grep -q '(NEEDED)'; then
@@ -196,7 +205,7 @@ jobs:
                     fi
                     ;;
                   *-apple-darwin)
-                    dylibs="$(llvm23-otool -L "target/$target/release/$PROJECT_NAME")"
+                    dylibs="$(llvm23-otool -L "$CARGO_TARGET_DIR/$target/release/$PROJECT_NAME")"
                     printf '%s\n' "$dylibs"
                     printf '%s\n' "$dylibs" | awk '
                       NR == 1 { next }
@@ -206,7 +215,7 @@ jobs:
                     '
                     ;;
                   *-pc-windows-*)
-                    dependencies="$(llvm23-objdump -p "target/$target/release/$PROJECT_NAME.exe")"
+                    dependencies="$(llvm23-objdump -p "$CARGO_TARGET_DIR/$target/release/$PROJECT_NAME.exe")"
                     printf '%s\n' "$dependencies"
                     printf '%s\n' "$dependencies" | awk '
                       /DLL Name:/ {
@@ -237,7 +246,7 @@ jobs:
             'aarch64-apple-darwin:darwin-arm64:'; do
             IFS=: read -r target suffix extension <<< "$entry"
             binary="$PROJECT_NAME$extension"
-            cp "target/$target/release/$binary" "binaries/$PROJECT_NAME-$suffix$extension"
+            cp "$CARGO_TARGET_DIR/$target/release/$binary" "binaries/$PROJECT_NAME-$suffix$extension"
           done
 
       - name: Ensure release tag
@@ -269,7 +278,9 @@ jobs:
         run: |
           docker run --rm \
             --name "$(basename "$GITHUB_REPOSITORY")-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
+            --user "$(id -u):$(id -g)" \
             --entrypoint sh \
+            -e CARGO_HOME=/tmp/cargo \
             -v "$PWD":/work -w /work casjaysdev/rust:latest -c 'cargo cyclonedx --format json --override-filename bom.cdx'
           cp bom.cdx.json "binaries/${{ github.event.repository.name }}-bom.json"
 
@@ -298,3 +309,6 @@ jobs:
       - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a  # v3.0.0
         with:
           subject-path: binaries/${{ github.event.repository.name }}-*
+      - name: Remove release staging files
+        if: always()
+        run: if [ -d binaries ]; then rm -r -- binaries; fi

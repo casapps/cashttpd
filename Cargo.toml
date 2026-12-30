@@ -37,6 +37,7 @@ clap_complete = "4"
 # build fine under `casjaysdev/rust:latest`, verified directly).
 serde_norway = "0.9"
 serde = { version = "1", features = ["derive"] }
+yaml-edit = { version = "0.3.6", default-features = false }
 secrecy = "0.10.3"
 bytes = "1"
 mime_guess = "2"

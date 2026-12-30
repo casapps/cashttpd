@@ -777,10 +777,10 @@ mod tests {
 
     fn test_opts() -> ServeOptions {
         crate::config::Resolved {
-            base_dir: std::env::temp_dir(),
+            base_dir: crate::common::test_support::root(),
             listen: "127.0.0.1".to_string(),
             port: 8080,
-            log_dir: std::env::temp_dir(),
+            log_dir: crate::common::test_support::root(),
             debug: false,
             fqdn: None,
             tls_enabled: false,
@@ -791,14 +791,13 @@ mod tests {
             logging_access_file: "cashttpd_access.log".to_string(),
             logging_access_format: "combined".to_string(),
             logging_access_rotate: "weekly,50MB".to_string(),
-            logging_access_keep: "none".to_string(),
             logging_error_file: "cashttpd_error.log".to_string(),
             logging_error_format: "standard".to_string(),
             logging_error_rotate: "weekly,50MB".to_string(),
-            logging_error_keep: "none".to_string(),
             log_level: "debug".to_string(),
             log_rotate: "weekly,50MB".to_string(),
-            log_keep: "none".to_string(),
+            log_retention: "0".to_string(),
+            log_compress: true,
             app_log: crate::config::LogOptions::application(),
             app_error_log: crate::config::LogOptions::error(),
             theme: crate::config::ThemePreference::Dark,
@@ -816,6 +815,22 @@ mod tests {
             ),
             cors: Some(crate::config::builtin_cors_headers()),
             project_config_path: PathBuf::new(),
+        }
+    }
+
+    #[test]
+    fn rfc3339_timestamps_preserve_64_bit_epoch_boundaries() {
+        for seconds in [
+            2_147_483_647_u64,
+            2_147_483_648,
+            2_208_988_800,
+            253_402_207_200,
+        ] {
+            let formatted = rfc3339_timestamp(seconds);
+            let serialized = serde_json::to_string(&formatted).unwrap();
+            let restored: String = serde_json::from_str(&serialized).unwrap();
+            let parsed: jiff::Timestamp = restored.parse().unwrap();
+            assert_eq!(parsed.as_second(), seconds as i64, "{seconds}");
         }
     }
 

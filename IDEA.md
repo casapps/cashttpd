@@ -80,25 +80,33 @@ TLS uses RFC 8446. It does not define a proprietary wire protocol.
   service has its own bearer token.
 - **Configuration:** Combine built-in defaults, global configuration,
   project-specific configuration, environment variables, and CLI overrides.
-  A running server reloads supported configuration changes.
+  A running server reloads supported configuration changes. Configuration
+  files record the current AI.md template version. Unknown keys are removed
+  with a sibling `.bak` file and an atomic rewrite that preserves comments.
+  Files missing the template version or older than the declared reset cutoff
+  are recreated from defaults; there are no key or schema migrations.
 - **Logging:** Keep separate HTTP access and error logs locally. Configure
-  each stream's safe filename, record type, rotation, and retention through
-  `log.protocol.http.access` and `log.protocol.http.error`. General application
-  events and errors use `log.app` and `log.error` with built-in rotation and
-  retention; the shared log level and policies are configurable under `log`.
+  each stream's safe filename and record format through
+  `logging.protocol.http.access` and `logging.protocol.http.error`. General
+  application events and errors use `logging.app_log` and
+  `logging.error_log`. Shared level, rotation, retention, and compression
+  settings live under `logging`; rotated files move to `log_dir/old/`.
+  General application and error logs use the constant `text` record format.
 
 **Data models:**
 - **Server configuration:** Listener address and port, project root, logging,
   TLS, static-file behavior, script handlers, security headers, proxy
   settings, `daemon.shutdown_timeout`, and optional `daemon.sidecar` settings
   (`enabled`, `address`, required `port`, and service tokens). Configuration
-  is local YAML.
+  is local YAML and records the AI.md `template_version` at its root.
 - **Request records:** Timestamp, method, path, handler, status, and applicable
-  request metadata are kept in bounded in-memory aggregates. Access logs and
-  TUI diagnostics redact request-derived values before serialization; they
-  never include client addresses, raw query or personal path values, Referer,
-  or User-Agent. The redacted snapshot is passed to the parent TUI over the
-  managed child's standard-output pipe.
+  request metadata are kept in bounded in-memory aggregates. HTTP access logs
+  include the peer IP, request method and path, status, response size,
+  Referer, and User-Agent; sensitive query values are redacted. They exclude
+  credentials, cookies, request bodies, and arbitrary headers. TUI diagnostics
+  redact request-derived values before serialization, including addresses,
+  paths, Referer, and User-Agent. The redacted snapshot is passed to the parent
+  TUI over the managed child's standard-output pipe.
 - **TLS material:** Certificates and private keys used by the listener. Private
   keys are local files and are not logged or transmitted except as required by
   the ACME protocol.

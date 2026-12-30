@@ -372,7 +372,7 @@
       "listener_not_created": "il listener sidecar non è stato creato sebbene abilitato",
       "listener_missing": "il listener sidecar è mancante sebbene abilitato"
     },
-    "connection_error": "errore di connessione da {address}: {error}",
+    "connection_error": "errore di connessione: {error}",
     "accept_error": "errore nell’accettazione della connessione: {error}",
     "shutdown": {
       "timeout": "tempo scaduto per l’arresto regolare; annullamento delle connessioni attive",
@@ -432,7 +432,7 @@
         "other": "Errore"
       }
     },
-    "request_error": "Errore nella richiesta da {address}: {error}"
+    "request_error": "Errore nella richiesta: {error}"
   },
   "common": {
     "enabled": "attivato",

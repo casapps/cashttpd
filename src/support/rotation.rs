@@ -23,36 +23,42 @@ pub struct RotatePolicy {
     pub size_bytes: Option<u64>,
 }
 
-/// A parsed `keep:` retention policy (AI.md "Retention Options").
+/// A parsed `retention:` policy (AI.md "Retention Options").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeepPolicy {
-    None,
     Count(u32),
     Days(u32),
     Weeks(u32),
     Months(u32),
+    Years(u32),
     Forever,
 }
 
 pub fn parse_rotate(spec: &str) -> RotatePolicy {
     let mut policy = RotatePolicy::default();
     for part in spec.split(',') {
-        let part = part.trim();
-        match part.to_ascii_lowercase().as_str() {
+        let part = part.trim().to_ascii_lowercase();
+        match part.as_str() {
             "never" => {}
             "daily" => policy.time = Some(TimeUnit::Daily),
             "weekly" => policy.time = Some(TimeUnit::Weekly),
             "monthly" => policy.time = Some(TimeUnit::Monthly),
             "yearly" => policy.time = Some(TimeUnit::Yearly),
-            other => {
-                if let Some(mb) = other.strip_suffix("mb") {
-                    if let Ok(n) = mb.parse::<u64>() {
-                        policy.size_bytes = Some(n * 1024 * 1024);
+            _ => {
+                let suffix = ["gb", "mb", "kb", "g", "m", "k"]
+                    .into_iter()
+                    .find(|suffix| part.ends_with(suffix));
+                let (number, multiplier) = match suffix {
+                    Some("gb" | "g") => {
+                        (&part[..part.len() - suffix.unwrap().len()], 1024_u64.pow(3))
                     }
-                } else if let Some(gb) = other.strip_suffix("gb")
-                    && let Ok(n) = gb.parse::<u64>()
-                {
-                    policy.size_bytes = Some(n * 1024 * 1024 * 1024);
+                    Some("kb" | "k") => (&part[..part.len() - suffix.unwrap().len()], 1024),
+                    Some("mb" | "m") => (&part[..part.len() - suffix.unwrap().len()], 1024 * 1024),
+                    None => (part.as_str(), 1024 * 1024),
+                    _ => unreachable!(),
+                };
+                if let Ok(size) = number.parse::<u64>() {
+                    policy.size_bytes = size.checked_mul(multiplier);
                 }
             }
         }
@@ -62,31 +68,22 @@ pub fn parse_rotate(spec: &str) -> RotatePolicy {
 
 pub fn parse_keep(spec: &str) -> KeepPolicy {
     let spec = spec.trim().to_ascii_lowercase();
-    if spec == "none" || spec.is_empty() {
-        return KeepPolicy::None;
-    }
     if spec == "forever" {
         return KeepPolicy::Forever;
     }
-    if let Some(n) = spec.strip_suffix('d')
-        && let Ok(n) = n.parse()
-    {
-        return KeepPolicy::Days(n);
+    for (suffix, make) in [
+        ("mo", KeepPolicy::Months as fn(u32) -> KeepPolicy),
+        ("d", KeepPolicy::Days),
+        ("w", KeepPolicy::Weeks),
+        ("y", KeepPolicy::Years),
+    ] {
+        if let Some(number) = spec.strip_suffix(suffix) {
+            return number.parse().map(make).unwrap_or(KeepPolicy::Count(0));
+        }
     }
-    if let Some(n) = spec.strip_suffix('w')
-        && let Ok(n) = n.parse()
-    {
-        return KeepPolicy::Weeks(n);
-    }
-    if let Some(n) = spec.strip_suffix('m')
-        && let Ok(n) = n.parse()
-    {
-        return KeepPolicy::Months(n);
-    }
-    if let Ok(n) = spec.parse() {
-        return KeepPolicy::Count(n);
-    }
-    KeepPolicy::None
+    spec.parse()
+        .map(KeepPolicy::Count)
+        .unwrap_or(KeepPolicy::Count(0))
 }
 
 /// Proleptic-Gregorian civil date (year, month 1-12, day 1-31) for a Unix
@@ -190,21 +187,33 @@ pub fn rotate_file_with_compression(
     }
     let (y, m, d) = civil_date_from_unix(now_secs());
     let stamp = format!("{y:04}-{m:02}-{d:02}");
-    let mut rotated = active_path.as_os_str().to_os_string();
+    let old_dir = active_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("old");
+    std::fs::create_dir_all(&old_dir)?;
+    let name = active_path.file_name().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "log path has no filename")
+    })?;
+    let mut rotated = name.to_os_string();
     rotated.push(format!("-{stamp}"));
-    let rotated_path = PathBuf::from(rotated);
+    let rotated_path = old_dir.join(rotated);
     // If a rotated file for today already exists (rotated more than once in
     // the same day due to a size trigger), append a numeric disambiguator
     // rather than clobbering the previous rotation.
     let mut final_path = rotated_path.clone();
     let mut n = 1;
     while final_path.exists() {
-        let mut candidate = active_path.as_os_str().to_os_string();
+        let mut candidate = name.to_os_string();
         candidate.push(format!("-{stamp}.{n}"));
-        final_path = PathBuf::from(candidate);
+        final_path = old_dir.join(candidate);
         n += 1;
     }
     std::fs::rename(active_path, &final_path)?;
+    if keep == KeepPolicy::Count(0) {
+        std::fs::remove_file(&final_path)?;
+        return apply_retention(active_path, keep);
+    }
     if compress {
         compress_rotated(&final_path)?;
     }
@@ -267,10 +276,13 @@ pub fn apply_retention(active_path: &Path, keep: KeepPolicy) -> std::io::Result<
     if keep == KeepPolicy::Forever {
         return Ok(());
     }
-    let dir = match active_path.parent() {
-        Some(d) => d,
-        None => return Ok(()),
-    };
+    let dir = active_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("old");
+    if !dir.exists() {
+        return Ok(());
+    }
     let active_name = match active_path.file_name().and_then(|n| n.to_str()) {
         Some(n) => n.to_string(),
         None => return Ok(()),
@@ -293,7 +305,7 @@ pub fn apply_retention(active_path: &Path, keep: KeepPolicy) -> std::io::Result<
     rotated.sort_by_key(|(_, m)| *m);
 
     match keep {
-        KeepPolicy::None => {
+        KeepPolicy::Count(0) => {
             for (path, _) in &rotated {
                 std::fs::remove_file(path).ok();
             }
@@ -306,11 +318,15 @@ pub fn apply_retention(active_path: &Path, keep: KeepPolicy) -> std::io::Result<
                 }
             }
         }
-        KeepPolicy::Days(_) | KeepPolicy::Weeks(_) | KeepPolicy::Months(_) => {
+        KeepPolicy::Days(_)
+        | KeepPolicy::Weeks(_)
+        | KeepPolicy::Months(_)
+        | KeepPolicy::Years(_) => {
             let max_age_secs: u64 = match keep {
                 KeepPolicy::Days(n) => n as u64 * 86400,
                 KeepPolicy::Weeks(n) => n as u64 * 7 * 86400,
                 KeepPolicy::Months(n) => n as u64 * 30 * 86400,
+                KeepPolicy::Years(n) => n as u64 * 365 * 86400,
                 _ => unreachable!(),
             };
             let now = now_secs();
@@ -343,6 +359,13 @@ mod tests {
     }
 
     #[test]
+    fn parse_rotate_accepts_case_insensitive_size_units_and_bare_megabytes() {
+        assert_eq!(parse_rotate("1gb").size_bytes, Some(1024_u64.pow(3)));
+        assert_eq!(parse_rotate("2K").size_bytes, Some(2 * 1024));
+        assert_eq!(parse_rotate("3").size_bytes, Some(3 * 1024 * 1024));
+    }
+
+    #[test]
     fn parse_rotate_handles_never() {
         let p = parse_rotate("never");
         assert!(p.time.is_none());
@@ -351,12 +374,13 @@ mod tests {
 
     #[test]
     fn parse_keep_handles_all_variants() {
-        assert_eq!(parse_keep("none"), KeepPolicy::None);
         assert_eq!(parse_keep("forever"), KeepPolicy::Forever);
         assert_eq!(parse_keep("5"), KeepPolicy::Count(5));
         assert_eq!(parse_keep("30d"), KeepPolicy::Days(30));
         assert_eq!(parse_keep("4w"), KeepPolicy::Weeks(4));
-        assert_eq!(parse_keep("2m"), KeepPolicy::Months(2));
+        assert_eq!(parse_keep("2mo"), KeepPolicy::Months(2));
+        assert_eq!(parse_keep("2y"), KeepPolicy::Years(2));
+        assert_eq!(parse_keep("0"), KeepPolicy::Count(0));
     }
 
     #[test]
@@ -375,30 +399,27 @@ mod tests {
     }
 
     #[test]
-    fn rotate_file_renames_and_retains_per_keep_policy() {
-        let dir = std::env::temp_dir().join(format!(
-            "cashttpd-rotate-test-{}-{}",
-            std::process::id(),
-            now_secs()
-        ));
+    fn rotate_file_moves_into_old_and_applies_retention_count() {
+        let dir = crate::common::test_support::unique_dir("rotate");
         std::fs::create_dir_all(&dir).unwrap();
         let active = dir.join("proj_access.log");
         std::fs::write(&active, b"line one\n").unwrap();
 
         rotate_file(&active, KeepPolicy::Forever).unwrap();
         assert!(!active.exists());
-        let rotated_count = std::fs::read_dir(&dir).unwrap().count();
+        let old_dir = dir.join("old");
+        let rotated_count = std::fs::read_dir(&old_dir).unwrap().count();
         assert_eq!(rotated_count, 1);
 
         std::fs::write(&active, b"line two\n").unwrap();
-        rotate_file(&active, KeepPolicy::None).unwrap();
-        let remaining: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_name() != active.file_name().unwrap())
-            .collect();
-        assert!(remaining.is_empty());
+        rotate_file(&active, KeepPolicy::Count(0)).unwrap();
+        assert_eq!(std::fs::read_dir(&old_dir).unwrap().count(), 0);
 
+        for _ in 0..3 {
+            std::fs::write(&active, b"another line\n").unwrap();
+            rotate_file(&active, KeepPolicy::Count(1)).unwrap();
+        }
+        assert_eq!(std::fs::read_dir(&old_dir).unwrap().count(), 1);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -406,18 +427,14 @@ mod tests {
     fn compressed_rotation_preserves_contents_and_retention() {
         use std::io::Read;
 
-        let dir = std::env::temp_dir().join(format!(
-            "cashttpd-rotate-gzip-test-{}-{}",
-            std::process::id(),
-            now_secs()
-        ));
+        let dir = crate::common::test_support::unique_dir("rotate-gzip");
         std::fs::create_dir_all(&dir).unwrap();
         let active = dir.join("app.log");
         std::fs::write(&active, b"application event\n").unwrap();
 
         rotate_file_with_compression(&active, KeepPolicy::Forever, true).unwrap();
         assert!(!active.exists());
-        let compressed = std::fs::read_dir(&dir)
+        let compressed = std::fs::read_dir(dir.join("old"))
             .unwrap()
             .filter_map(Result::ok)
             .map(|entry| entry.path())

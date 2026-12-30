@@ -1197,7 +1197,7 @@ mod tests {
 
     #[test]
     fn cert_dir_is_scoped_under_data_dir_certs() {
-        let base = std::env::temp_dir().join("some-project");
+        let base = crate::common::test_support::unique_dir("tls-certs");
         let dir = cert_dir(&base);
         assert!(dir.to_string_lossy().contains("certs"));
     }

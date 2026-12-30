@@ -113,9 +113,10 @@ async fn accept_loop(endpoint: quinn::Endpoint, ctx: ServeContext) {
             };
             let client = connection.remote_address().to_string();
             if let Err(err) = serve_connection(connection, ctx.clone(), client.clone()).await {
-                ctx.state
-                    .logger
-                    .error(&format!("HTTP/3 connection error from {client}: {err}"));
+                ctx.state.logger.error_event(
+                    super::event_ids::HTTP3_CONNECTION_FAILED,
+                    &format!("HTTP/3 connection failed: {err}"),
+                );
             }
         });
     }
@@ -137,9 +138,10 @@ async fn serve_connection(
                 let client = client.clone();
                 tokio::spawn(async move {
                     if let Err(err) = serve_stream(resolver, ctx.clone(), client.clone()).await {
-                        ctx.state
-                            .logger
-                            .error(&format!("HTTP/3 stream error from {client}: {err}"));
+                        ctx.state.logger.error_event(
+                            super::event_ids::HTTP3_STREAM_FAILED,
+                            &format!("HTTP/3 stream failed: {err}"),
+                        );
                     }
                 });
             }
