@@ -93,6 +93,23 @@ class LicenseExecutionEnvironmentTests(unittest.TestCase):
         self.assertIn("export HOME=/tmp CARGO_HOME=/tmp/cargo", license_stage)
 
 
+class TestConcurrencyPolicyTests(unittest.TestCase):
+    def test_ci_runs_environment_mutating_rust_tests_serially(self):
+        for provider in (".github", ".gitea", ".forgejo"):
+            path = ROOT / provider / "workflows" / "ci.yml"
+            with self.subTest(path=path):
+                self.assertIn("RUST_TEST_THREADS=1 cargo test --workspace --all-features", path.read_text())
+
+        self.assertIn(
+            "RUST_TEST_THREADS=1 cargo test --workspace --all-features",
+            (ROOT / ".gitlab-ci.yml").read_text(),
+        )
+        self.assertIn(
+            "sh 'RUST_TEST_THREADS=1 cargo test --workspace --all-features'",
+            (ROOT / "Jenkinsfile").read_text(),
+        )
+
+
 class LicenseNormalizationTests(unittest.TestCase):
     def test_normalizes_crlf_cr_trailing_whitespace_and_trailing_blank_lines(self):
         self.assertEqual(

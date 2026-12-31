@@ -18,7 +18,7 @@ lint:
 test:
   stage: test
   script:
-    - cargo test --workspace --all-features
+    - RUST_TEST_THREADS=1 cargo test --workspace --all-features
     - cargo llvm-cov --workspace --all-features --fail-under-lines 60
 
 interop:

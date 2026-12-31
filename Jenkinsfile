@@ -45,7 +45,7 @@ pipeline {
                         docker { image "${RUST_IMAGE}"; reuseNode true }
                     }
                     steps {
-                        sh 'cargo test --workspace --all-features'
+                        sh 'RUST_TEST_THREADS=1 cargo test --workspace --all-features'
                         sh 'cargo llvm-cov --workspace --all-features --fail-under-lines 60'
                     }
                 }
