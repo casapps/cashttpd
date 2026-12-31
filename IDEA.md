@@ -84,7 +84,8 @@ TLS uses RFC 8446. It does not define a proprietary wire protocol.
   files record the current AI.md template version. Unknown keys are removed
   with a sibling `.bak` file and an atomic rewrite that preserves comments.
   Files missing the template version or older than the declared reset cutoff
-  are recreated from defaults; there are no key or schema migrations.
+  are recreated from defaults and require user reconfiguration; there are no
+  key or schema migrations.
 - **Logging:** Keep separate HTTP access and error logs locally. Configure
   each stream's safe filename and record format through
   `logging.protocol.http.access` and `logging.protocol.http.error`. General

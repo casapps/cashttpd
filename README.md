@@ -102,7 +102,8 @@ duration, or `forever`, and defaults to `0` (delete rotated files at once).
 Configuration files record the AI.md template version. Unknown keys are
 removed with a sibling `.bak` file and an atomic rewrite that keeps comments;
 files without a version or older than the AI.md reset cutoff are recreated
-from defaults because configuration migrations are not supported.
+from defaults and require user reconfiguration because configuration
+migrations are not supported.
 Protocol files are derived from the served project directory and use
 `combined` access and `standard` error records. HTTP access records include
 the peer IP, method, sanitized path, status,
