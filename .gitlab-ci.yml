@@ -59,13 +59,13 @@ license-compliance:
         --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
         --user "$(id -u):$(id -g)" \
         --memory=8g --cpus=4 --cpu-shares=1024 \
-        --entrypoint sh -e CARGO_HOME=/tmp/cargo -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
+        --entrypoint sh -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
         -c 'cargo deny check licenses advisories bans sources'
       docker run --rm --no-healthcheck \
         --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
         --user "$(id -u):$(id -g)" \
         --memory=8g --cpus=4 --cpu-shares=1024 \
-        --entrypoint sh -e CARGO_HOME=/tmp/cargo -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
+        --entrypoint sh -e HOME=/tmp -e CARGO_HOME=/tmp/cargo -v "$PWD":/work -w /work "$PROJECT_IMAGE" \
         -c 'cargo about generate --all-features about.hbs' > "$LICENSE_CHECK_DIR/LICENSE.generated.md"
       sed -n '/<!-- GENERATED:/,$p' LICENSE.md > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md"
       apk add --no-cache python3

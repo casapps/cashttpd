@@ -80,6 +80,7 @@ pipeline {
                             mkdir -p "$PROJECT_TMP_DIR/runs"
                             LICENSE_CHECK_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")"
                             trap 'rm -r -- "$LICENSE_CHECK_DIR"' EXIT INT TERM
+                            export HOME=/tmp CARGO_HOME=/tmp/cargo
                             cargo deny check licenses advisories bans sources
                             cargo about generate --all-features about.hbs > "$LICENSE_CHECK_DIR/LICENSE.generated.md"
                             sed -n '/<!-- GENERATED:/,$p' LICENSE.md > "$LICENSE_CHECK_DIR/LICENSE.committed-generated.md"

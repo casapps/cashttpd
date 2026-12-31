@@ -71,6 +71,28 @@ class ContainerWorkspaceOwnershipTests(unittest.TestCase):
         self.assertIn("rm -- bom.cdx.json", source)
 
 
+class LicenseExecutionEnvironmentTests(unittest.TestCase):
+    def test_non_root_license_checks_use_a_writable_home(self):
+        for provider in (".github", ".gitea", ".forgejo"):
+            path = ROOT / provider / "workflows" / "ci.yml"
+            source = path.read_text()
+            license_job = source.split("license-compliance:", 1)[1].split("\n  build:", 1)[0]
+            with self.subTest(path=path):
+                self.assertIn('--user "$(id -u):$(id -g)"', license_job)
+                self.assertIn("HOME=/tmp", license_job)
+                self.assertIn("CARGO_HOME=/tmp/cargo", license_job)
+
+        source = (ROOT / ".gitlab-ci.yml").read_text()
+        license_job = source.split("license-compliance:", 1)[1].split("\nbuild:", 1)[0]
+        self.assertIn('--user "$(id -u):$(id -g)"', license_job)
+        self.assertIn("HOME=/tmp", license_job)
+        self.assertIn("CARGO_HOME=/tmp/cargo", license_job)
+
+        source = (ROOT / "Jenkinsfile").read_text()
+        license_stage = source.split("stage('License Compliance')", 1)[1].split("stage('Security')", 1)[0]
+        self.assertIn("export HOME=/tmp CARGO_HOME=/tmp/cargo", license_stage)
+
+
 class LicenseNormalizationTests(unittest.TestCase):
     def test_normalizes_crlf_cr_trailing_whitespace_and_trailing_blank_lines(self):
         self.assertEqual(
