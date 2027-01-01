@@ -4005,9 +4005,9 @@ THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRES
 
 ### MIT License
 
-- zbus 6.10.0
-- zbus_macros 6.11.1
-- zbus_utils 6.2.2
+- zbus 6.12.0
+- zbus_macros 6.12.0
+- zbus_utils 6.3.0
 
 ```
 Copyright (c) 2024 Zeeshan Ali Khan &amp; zbus contributors
@@ -4073,7 +4073,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-- zocket 0.2.2
+- zocket 0.3.0
 
 ```
 Copyright (c) 2026 Zeeshan Ali Khan &amp; zocket contributors

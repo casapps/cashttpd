@@ -47,7 +47,7 @@ Started: 2026-12-30
 - Routed unit-test temporary data through project-scoped run directories derived from `IDEA.md`, and kept Cargo target output outside the checkout.
 - Updated all provider workflows to stage uploaded artifacts under `binaries/`, remove staging files in GitHub/Gitea/Forgejo jobs, and restore GitLab/Jenkins artifact ownership from their cleanup handlers. Image-scan builds now pull fresh bases and disable cache.
 - Updated the six-target release paths to use external Cargo target directories, preserve uploaded release artifacts, and verify checksums and static linkage.
-- Raised the D-Bus portal dependency to patched `zbus 6.10.0` for RUSTSEC-2026-0740 and regenerated the marked third-party license section from the current lockfile.
+- Raised the D-Bus portal dependency to patched `zbus 6.12.0` for RUSTSEC-2026-0752 and regenerated the marked third-party license section from the current lockfile.
 - Added timestamp round-trip coverage at the current AI.md epoch boundary and container-output ownership regression checks for the provider workflows.
 - Declared the many-independent-instances model and serialized startup reset work while allowing each launch to continue as its own process. Shared config, generated TLS, and sidecar token files now use atomic writes; read-modify-write paths use file locks.
 - Corrected the production image healthcheck so empty-site client errors count as a responsive server, while connection failures and server errors fail health.
