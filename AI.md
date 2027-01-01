@@ -1,4 +1,4 @@
-# {PROJECT_NAME} RUST APPLICATION Specification - 0.0.202612310806
+# {PROJECT_NAME} RUST APPLICATION Specification - 0.0.202701010237
 
 **Name**: {project_name}
 
@@ -72,7 +72,7 @@ security assumptions, and any exceptions.)
 
 **Rules for `## Business logic`:**
 - It MUST define the actual product scope for THIS project - not generic boilerplate
-- It MUST state which app surfaces exist: GUI, TUI, CLI, or a subset — and whether the project is an RFC protocol daemon (PART 14) or a local client/server (IPC) split (PART 2 → "Local Client/Server (IPC) Mode")
+- It MUST state which app surfaces exist: GUI, TUI, CLI, or a subset — and whether the project is an RFC protocol daemon (PART 14) or a local client/server (IPC) split (PART 2 → "Local Client/Server (IPC) Mode"), and its instance model (PART 2 → "Instance Models")
 - It MUST define user flows, stored data, trust boundaries, abuse cases, and platform constraints
 - If a security-sensitive choice is intentionally allowed, the reason MUST be documented there
 - `### Terminology` is REQUIRED when the project has words of its own, or gives a common word a narrower meaning; otherwise it is omitted. It is a table: `Term`, `Meaning` (one sentence), `Not` (words never used for it). One concept has one term, used exactly in code, commands, config keys, English UI text and docs. It never changes what a term of AI.md means and never renames what AI.md names; a project that shows users another word for one of those declares that label here.
@@ -131,7 +131,7 @@ security assumptions, and any exceptions.)
 - Order of work: read the spec sections, make ALL the related changes together with the tests that assert what the spec says, then run the gate ONCE over the whole change set; never a test, build or lint run after each file or edit. A test asserts the new behavior, so it would fail on the old code
 - A test asserts the behavior the spec defines, never whatever the code currently does; a test copied from the code's current output freezes its bugs in place
 - When code and a test disagree, the spec decides: fix the code to match the spec; change a test only when the spec changed
-- Every ordered sequence, checklist item and MUST/NEVER rule in this spec with observable behavior has a test that fails when it is violated. Example: the spec orders the settings migration before the UI reads settings; a start that reads first fails the test
+- Every ordered sequence, checklist item and MUST/NEVER rule in this spec with observable behavior has a test that fails when it is violated. Example: the spec orders loading the settings before the UI reads them; a start that reads first fails the test
 - Details: "Spec-Driven Tests" in the testing PART
 
 ## Attribution
@@ -208,7 +208,7 @@ This specification defines **one Rust application** with shared core logic and u
 - TUI (fallback for interactive terminals)
 - CLI (fallback for non-interactive/plain execution)
 
-The primary application program uses one shared core and runs as one process per invocation. Its default static binary contains the declared CLI/TUI surfaces. When IDEA.md declares GUI, a GUI-enabled build of the same application provides GUI/TUI/CLI; this is an artifact of the same product, not a separate client/server product. A declared `{project_name}-agent` is a separate optional process. The app may make outbound network calls to remote services it consumes. It opens no network listener unless IDEA.md declares the conditional RFC protocol server daemon; that daemon is an inbound service governed by PART 14. A local client/server split is IPC governed by PART 2, not a network daemon.
+The primary application program uses one shared core and runs as one process per invocation. Its one static binary contains the declared surfaces; when IDEA.md declares GUI, the GUI is built into that same binary ("Built-in GUI"), with no second build or artifact. A declared `{project_name}-agent` is a separate optional process. The app may make outbound network calls to remote services it consumes. It opens no network listener unless IDEA.md declares the conditional RFC protocol server daemon; that daemon is an inbound service governed by PART 14. A local client/server split is IPC governed by PART 2, not a network daemon.
 
 ## ⚠️ CRITICAL: No Host Toolchain or Binary Execution
 
@@ -232,7 +232,7 @@ If this project ships a GUI surface, it MUST support **both** X11 and Wayland as
 - Display detection at runtime must consider `WAYLAND_DISPLAY` AND `DISPLAY` and pick the appropriate backend
 - GUI smoke testing inside Docker MUST be runnable against both an X11 socket and a Wayland socket: virtual ones inside the container (no desktop needed, "GUI verification") or, where the host has a desktop, forwarded from it (see PART 5 → "Docker Rule")
 - IDEA.md may declare GUI out of scope, but it may NOT declare "X11 only" or "Wayland only"
-- Reconciling X11/Wayland with the static-binary rule (see "Single Static Binary" below): use display crates that avoid **link-time** C dependencies. For X11, the preferred option is `x11rb` (pure-Rust, talks to the X server's Unix socket directly with no `libX11` involvement); `x11-dl` is also acceptable because it `dlopen`s `libX11` lazily at runtime instead of link-time. For Wayland, use `wayland-client` / `wayland-rs` with the `dlopen` feature, which removes the link-time dependency on `libwayland-client.so` by loading it lazily at runtime. In all of these cases the binary has no link-time C dependency for display I/O — that is the rule. The Rust GUI ecosystem (e.g., `winit`, and toolkits built on it) typically relies on `x11-dl` + `wayland-client+dlopen`; that path is compliant.
+- Reconciling X11/Wayland with the static-binary rule: Linux builds speak both protocols from Rust, with `x11rb` and `wayland-client` without `client_system`. `x11-dl`, `winit` and `dlopen` features load shared libraries at run time, which a static binary cannot, so Linux builds use none of them ("Built-in GUI").
 
 ## ⚠️ CRITICAL: Rust-Only Application
 
@@ -248,7 +248,7 @@ This project's source code is **exclusively Rust**.
 
 ## ⚠️ CRITICAL: Single Static Binary
 
-The required deliverable for each supported target is **one statically linked default binary** that runs without external runtime dependencies on the user's system beyond the kernel. It contains the declared CLI/TUI surfaces. When IDEA.md declares a GUI, the separate GUI artifact in "GUI Build Separation" is an additional deliverable and may use the platform's required runtime graphics libraries.
+The required deliverable for each supported target is **one statically linked default binary** that runs without external runtime dependencies on the user's system beyond the kernel. It contains the declared CLI/TUI surfaces. When IDEA.md declares a GUI, it is built into the same binary ("Built-in GUI").
 
 **Required build outputs per target:**
 
@@ -262,14 +262,14 @@ The required deliverable for each supported target is **one statically linked de
 | `x86_64-apple-darwin` / `aarch64-apple-darwin` | system frameworks only (Apple does not allow static libSystem) | "Static" here means: no third-party dynamic libraries; only Apple-provided frameworks resolved at runtime |
 
 **Rules:**
-- No `glibc` runtime dependency on the default static Linux release artifact — musl by default. A separately named Linux GUI artifact follows "GUI Build Separation" and documents its required platform runtime libraries. BSD default artifacts use the platform's native libc and are statically linked where the platform allows.
+- No `glibc` runtime dependency on the default static Linux release artifact — musl by default. A declared GUI keeps the Linux binary static ("Built-in GUI"). BSD default artifacts use the platform's native libc and are statically linked where the platform allows.
 - A BSD artifact may link the base system libc dynamically where the build environment has no static libraries for it; the static rule is about third-party libraries. It is cross-compiled in the Docker image when the image can link the target, and otherwise built and tested inside a QEMU/KVM guest of that BSD, the one toolchain environment allowed besides Docker, never on the host
 - No third-party `.so` / `.dylib` / `.dll` shipped alongside the binary
 - The static check, for every release target: On Linux musl, `readelf -d` shows no `NEEDED` entry and `readelf -l` shows no interpreter (a `static-pie` or statically linked ELF). A Windows executable imports only Windows OS system DLLs (including `KERNEL32`, `ADVAPI32`, `bcrypt`, `bcryptprimitives`, `ntdll` and the `api-ms-*` Universal CRT forwarders), never a MinGW runtime DLL or a third-party DLL. macOS and BSD follow the platform lines of the single-static-binary rule. A crate that vendors C is allowed when the release binary of every target passes this check; it was verified in `casjaysdev/rust:latest` for `rustls` with the `aws-lc-rs` provider (`x86_64-unknown-linux-musl` static-pie, `aarch64-unknown-linux-musl` statically linked through `cargo zigbuild`, `x86_64-pc-windows-gnu` with system DLLs only; `aarch64-pc-windows-gnullvm` with system DLLs only).
 - No `LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`, or wrapper-script tricks to find runtime libs
 - `cargo --config .cargo/release-paths.toml build --release --target x86_64-unknown-linux-musl` inside the Docker image MUST produce a binary that passes a "no unexpected dynamic deps" check (`ldd`, `llvm23-otool -L`, `llvm23-objdump -p`) appropriate to the target
 - X11 and Wayland are runtime-discovered display sockets, not link-time dependencies — see "X11 AND Wayland Are Both Required"
-- The GUI is not part of the default static artifact: when IDEA.md declares a GUI, it is the separate `gui` artifact ("GUI Build Separation")
+- A declared GUI is part of that binary ("Built-in GUI")
 - Plugin systems, `dlopen` of arbitrary user code, and runtime extension loading from disk are forbidden unless IDEA.md explicitly defines a hardened plugin contract
 
 ## ⚠️ CRITICAL: Self-Contained Assets
@@ -277,7 +277,7 @@ The required deliverable for each supported target is **one statically linked de
 The single binary contains **everything the app needs to function**. The user is not required to install fonts, themes, icons, templates, schemas, locales, or any other support file separately.
 
 - Embed assets at build time using `include_bytes!`, `include_str!`, `rust-embed`, or an equivalent compile-time embedding pattern
-- Fonts, icons, theme data, default config, JSON/YAML schemas, SQL migrations, web assets (if any), localization catalogs, default templates, and licenses-to-display all live inside the binary
+- Fonts, icons, theme data, default config, JSON/YAML schemas, SQL schemas, web assets (if any), localization catalogs, default templates, and licenses-to-display all live inside the binary
 - The `assets/` directory in the repo is a **build-time source tree** for embedding — it is not a runtime install target
 - The app may **read** user-provided config and data from per-user paths (PART 4 → "Path Rule"), and may **write** cache/state there, but it must run with full default functionality when those paths are empty
 - Network/CDN fetches at first run to "download missing assets" are forbidden
@@ -458,7 +458,21 @@ The application may make outbound network calls to consume remote services it de
 
 **Network listening sockets (TCP/UDP) are allowed only in daemon mode** — a project that accepts inbound network connections MUST satisfy PART 14; otherwise the application opens no network listening sockets. Unix domain sockets and named pipes are local IPC, not network listening — they are governed by "Local Client/Server (IPC) Mode" below, not by PART 14.
 
-**Distribution model:** one default statically linked binary per supported target; when IDEA.md declares a GUI, the separately named GUI artifact is an additional deliverable under PART 5 → "GUI Build Separation." Everything the default artifact needs at runtime — UI assets, fonts, icons, default config, schemas, templates, locales — is embedded inside that binary. See PART 0 → "Single Static Binary" and "Self-Contained Assets."
+**Distribution model:** one default statically linked binary per supported target; a declared GUI is built into it (PART 5 → "Built-in GUI"). Everything the default artifact needs at runtime — UI assets, fonts, icons, default config, schemas, templates, locales — is embedded inside that binary. See PART 0 → "Single Static Binary" and "Self-Contained Assets."
+
+## Instance Models
+
+Every application is one of the models below. IDEA.md `## Business logic` states which; when it says nothing, each launch is an independent process.
+
+| Model | Example apps | A second launch |
+|-------|--------------|-----------------|
+| **Single instance** | media player, mail client, password manager, chat client, sync or tray utility | hands its files, URLs or an "activate" request to the running one and exits `0` |
+| **Many independent instances** (default) | terminal emulator, text editor, calculator, image viewer | runs as a process of its own |
+| **Many instances, one server each** | terminal multiplexer (named servers), browser (one per profile: many windows each, profiles side by side) | joins the named server or profile, and starts it when it is not running |
+
+- **Single instance:** the first process of a user listens on `$XDG_RUNTIME_DIR/{project_name}/{project_name}.sock` (the socket placement, permission and peer-check rules of "Local Client/Server (IPC) Mode" below; a per-user named pipe on Windows). A later launch that connects sends its request and exits; a socket nothing answers is stale, so it is removed and the new process takes over. This alone is not a client/server split. `--help`, `--version` and shell completions never look for a running instance.
+- **Many independent instances:** nothing limits the count. The instances share the config and state directories, so every write there is atomic (temp file + rename) and a read-modify-write holds a file lock.
+- **Many instances, one server each:** this is "Local Client/Server (IPC) Mode" below, with its main socket and named servers. State that belongs to one server or profile lives in its own directory.
 
 ## Local Client/Server (IPC) Mode
 
@@ -564,7 +578,7 @@ Distribution artifact names follow the schema:
 
 ## GUI/TUI/CLI Capability Rule
 
-- When IDEA.md declares GUI, the application provides all three GUI, TUI and CLI surfaces through the same application program; the GUI build artifact includes all three surfaces
+- When IDEA.md declares GUI, the application provides all three GUI, TUI and CLI surfaces through the same application program; that one program includes all three surfaces
 - Without GUI, IDEA.md declares which of TUI and CLI the primary application binary provides
 - If GUI exists, it is the preferred interactive experience on capable local desktops
 - If TUI exists, it is the preferred interactive fallback for capable terminals
@@ -630,14 +644,14 @@ Choose GUI when **all** are true:
 - explicit headless environment from config or flag
 
 **Treat these as positive GUI/display signals (platform-appropriate):**
-- `WAYLAND_DISPLAY` — Wayland session (MUST be supported by the app on Linux/BSD)
-- `DISPLAY` — X11 / XWayland session (MUST be supported by the app on Linux/BSD)
+- `WAYLAND_DISPLAY` — Wayland session (MUST be supported by the app on Linux; a BSD GUI is not supported yet)
+- `DISPLAY` — X11 / XWayland session (MUST be supported by the app on Linux; a BSD GUI is not supported yet)
 - a local Windows desktop session
 - a local macOS Aqua/session launch
 
-**Backend selection on Linux/BSD when both signals are present:**
+**Backend selection on Linux when both signals are present:**
 - Prefer Wayland when `WAYLAND_DISPLAY` is set; if connecting to that Wayland socket fails at runtime, fall back to X11 instead of erroring out
-- Fall back to X11 (`DISPLAY`) when `WAYLAND_DISPLAY` is unset or the user/config explicitly requests X11
+- Fall back to X11 (`DISPLAY`) when `WAYLAND_DISPLAY` is unset
 - Both backends MUST be exercised in tests (PART 0 → "X11 AND Wayland Are Both Required")
 
 ### TUI
@@ -800,6 +814,8 @@ Prefer platform-standard user directories:
 
 **Creating and checking these paths:** "Path Checks" below.
 
+**Local database:** an application that keeps a database uses SQLite, with every database file in `{data_dir}/db/` (the Data directory above, plus `db/`; directory `0700`, files `0600`). It needs no database server.
+
 **Rule:** Both `{internal_name}` and `{internal_org}` anchor on-disk identifiers and stable OS-registered names (Bundle IDs, package IDs, dbus names, keychain entries, updater channels). A rename of `{project_name}` or `{project_org}` MUST NOT silently move user data or change those identifiers.
 
 ### Path Checks
@@ -877,9 +893,9 @@ This is the recommended starting point for satisfying common application needs w
 | Locale / i18n | `icu4x` (pure-Rust ICU rewrite) | system ICU via `icu-sys` |
 | Filesystem watching | `notify` (pure-Rust backends), `walkdir` | — |
 | Config files | `figment`, `config`, `confy` | — |
-| Window + input (GUI) | `winit` (cross-platform; on Linux uses `x11-dl` + `wayland-client` with `dlopen` — both are runtime-loaded, no link-time C dep, see PART 0 → "X11 AND Wayland Are Both Required") | `glfw-sys`, `sdl2-sys` |
-| Renderer (GUI) | `wgpu` (talks Vulkan / Metal / DX12 / GL via runtime loaders, no C-link) | hand-rolled `gl-sys` / `vulkan-sys` link-time deps |
-| GUI toolkit | `egui`, `iced`, `slint`, `floem`, `dioxus` (native renderer mode) — all pure Rust on top of `winit` + `wgpu` | `gtk-rs`, `qt-*`, `fltk-rs`, `tauri` (uses platform webview) |
+| Window + input (GUI) | Linux: `x11rb` and `wayland-client` (without `client_system`), `kbvm` keymaps; macOS and Windows: `winit` through `eframe` | `glfw-sys`, `sdl2-sys`, `winit` on Linux |
+| Renderer (GUI) | Linux: CPU (`egui_software_backend`); macOS and Windows: `wgpu` through `eframe` | `wgpu` on Linux, link-time `gl-sys` / `vulkan-sys` |
+| GUI toolkit | `egui` | `iced`, `slint`, `gtk-rs`, `qt-*`, `fltk-rs`, `tauri` |
 | Font rendering | `fontdue`, `swash`, `ttf-parser`, `cosmic-text` | `freetype-sys`, `harfbuzz-sys` |
 | Image decoding | `image`, `kamadak-exif`, `zune-image` | `libjpeg-sys`, `libpng-sys` |
 | TUI | `ratatui` + `crossterm` (pure Rust on Windows / Unix) | `ncurses-rs` (links system ncurses) |
@@ -892,7 +908,7 @@ This is the recommended starting point for satisfying common application needs w
 | Networking primitives | `tokio` / `async-std` / std `net` types | — |
 | Process / IPC | `interprocess` (cross-platform Unix-socket / named-pipe abstraction in pure Rust) | C-linked IPC bindings |
 | UUID / hashing helpers | `uuid`, `blake3`, `xxhash-rust`, `ahash` | — |
-| Display protocol (Linux/BSD) | `x11rb` (pure-Rust X11) **or** `x11-dl` (dlopen-style); `wayland-client` / `wayland-rs` with the `dlopen` feature (no link-time `libwayland-client`) | `xlib-sys`, `x11` (link-time-loaded variants only) |
+| Display protocol (Linux) | `x11rb` (pure-Rust X11); `wayland-client` with its Rust backend | `x11-dl`, `xlib-sys`, `x11`, the `dlopen` features |
 
 This list is not exhaustive; treat it as the starting point. When introducing a new dependency:
 
@@ -982,10 +998,10 @@ rustflags = ["-C", "target-feature=+crt-static"]
 [target.aarch64-pc-windows-gnullvm]
 rustflags = ["-C", "target-feature=+crt-static"]
 ```
-- The default release artifact MUST be a single statically linked binary per target (PART 0 → "Single Static Binary"); a declared GUI also produces the separate artifact defined by "GUI Build Separation"
+- The default release artifact MUST be a single statically linked binary per target (PART 0 → "Single Static Binary"); a declared GUI is built into it ("Built-in GUI")
 - Keep the static-link rustflags in `.cargo/release-paths.toml`, which only release commands load, and name `--target` on every one of them; never put `+crt-static` in `.cargo/config.toml`, `[build] rustflags` or `RUSTFLAGS`, because a command without `--target` (`cargo test`, `cargo clippy`, a coverage run) would apply it to proc-macros and build scripts on the musl image host, which cannot build them statically. Do not set `RUSTFLAGS` because it overrides configured rustflags. The image has no MSVC toolchain, so `*-pc-windows-msvc` is not an option; use musl targets for Linux; for BSDs, use the platform's native target triple and statically link where the platform allows
 - All runtime assets are embedded at compile time; the repo's `assets/` directory is build-time input only (PART 0 → "Self-Contained Assets")
-- A static-binary self-check runs as part of CI for every default artifact (`ldd` on Linux musl artifacts must show "not a dynamic executable" or only kernel-vDSO; `llvm23-otool -L` on macOS must show only Apple-provided frameworks; `llvm23-objdump -p` on Windows GNU/static-CRT builds must show only Windows OS system DLLs). When a GUI artifact exists, a separate check permits only the platform runtime libraries documented by "GUI Build Separation".
+- A static-binary self-check runs as part of CI for every default artifact (`ldd` on Linux musl artifacts must show "not a dynamic executable" or only kernel-vDSO; `llvm23-otool -L` on macOS must show only Apple-provided frameworks; `llvm23-objdump -p` on Windows GNU/static-CRT builds must show only Windows OS system DLLs). On Windows and macOS the check permits the OS graphics libraries a declared GUI uses.
 - If a workspace is used, keep one top-level `Cargo.toml` as the build entry point
 - Recommended release profile in `Cargo.toml`:
 
@@ -1080,35 +1096,26 @@ The `assets/` directory in the repo holds source files (fonts, icons, default th
 
 **Operator-side install (the fourth exception).** `--service --install` (PART 4) and the packages and installers (PART 5) place the binary at the service path (`/usr/local/bin/{project_name}`) on the machine that will run it. That is the operator's action on their own system: AI sessions and development workflows never run it on the development machine, and the rules above stay in force there.
 
-## GUI Build Separation
+## Built-in GUI
 
-**A GUI loads the platform's graphics libraries at run time, which a static binary cannot do on Linux, so the GUI is compiled out of every default build.** This is the one exception to "Single Static Binary".
+**Built-in GUI (REQUIRED).** When IDEA.md declares a GUI it is compiled into `{project_name}`: one binary per target, no separate GUI file, and the display auto-detect rule picks GUI, TUI or CLI at run time. No `gui` cargo feature exists. Linux builds stay fully static (musl): `egui` widgets are rendered on the CPU (`egui_software_backend` with its default features off), presented with `x11rb` on X11 and `wayland-client` (without `client_system`) on Wayland, with `kbvm` for keymaps; the Linux dependency tree holds no `winit`, `x11-dl`, `wgpu` or linked `wayland-sys`, and a `cargo tree` check fails when it does. Windows and macOS use `eframe` (winit over the OS graphics libraries). BSD has no GUI backend yet. A static X11 window with `egui` widgets and a working click was verified on 2026-12-31.
 
-| Artifact | Contents |
-|----------|----------|
-| `{project_name}-{os}-{arch}` | Built without the `gui` cargo feature: static, CLI and TUI; a forced GUI mode reports `gui_unavailable` and never degrades |
-| `{project_name}-gui-{os}-{arch}` | The same program with GUI, TUI and CLI, built with `--features gui` for Linux (`{arch}-unknown-linux-gnu` through `cargo zigbuild`, dynamically linked), macOS and Windows only, never BSD; its package documents the required platform runtime libraries |
-| `{project_name}-agent-{platform}-{arch}{.ext}` | Separate agent process, only when IDEA.md declares an agent; it is not built from the GUI-feature entry point |
-
-- Every release job and every release target of the Makefile that builds the default artifact also builds the GUI artifact when GUI code exists, and uploads it beside the default one with the same checksums
-- A project whose IDEA.md declares the GUI as its only surface ships the GUI artifact as its deliverable
-- Linux: a crate that would link a system library at build time is used in its run-time loading mode (for Slint's `fontique`, the `fontconfig-dlopen` feature); nothing is linked at build time
-- Windows: `x86_64-pc-windows-gnu` GUI builds use `cargo build` (the MinGW linker has the DirectX libraries), `aarch64-pc-windows-gnullvm` uses `cargo zigbuild` (the toolchain image provides them)
-- GUI packaging (MSI, DMG, AppImage, deb, rpm) wraps the GUI artifact
-- An update never replaces one artifact with the other
+- A project whose IDEA.md declares the GUI as its only surface ships the same single binary
+- GUI packaging (MSI, DMG, AppImage, deb, rpm) wraps that binary
+- A forced GUI mode with no display or no backend reports `gui_unavailable` and never degrades
 
 ## Release Artifacts
 
-- The default primary binary follows the naming schema `{project_name}-{platform}-{arch}{.ext}` defined in PART 2 → "Binary Model" — one statically linked file, `-musl`/vendor/ABI tokens stripped. A declared GUI also publishes the separately named GUI artifact below.
+- The default primary binary follows the naming schema `{project_name}-{platform}-{arch}{.ext}` defined in PART 2 → "Binary Model" — one statically linked file, `-musl`/vendor/ABI tokens stripped.
 - When IDEA.md declares an agent, publish `{project_name}-agent-{platform}-{arch}{.ext}` for each supported agent target; the default application binary remains `{project_name}-{platform}-{arch}{.ext}` and does not gain a `-cli` suffix.
 - Each release MUST publish artifacts for at minimum: `{project_name}-linux-amd64`, `{project_name}-linux-arm64`, `{project_name}-windows-amd64.exe`, `{project_name}-windows-arm64.exe`, `{project_name}-darwin-amd64`, `{project_name}-darwin-arm64` (subset acceptable only when IDEA.md narrows platform scope)
-- A static-linkage verification step checks every default artifact: `ldd` / `llvm23-otool -L` / `llvm23-objdump -p` output is captured and checked against the platform allowlist (kernel vDSO, Apple system frameworks, Windows OS system DLLs). A GUI artifact is checked separately against its documented platform runtime libraries; undeclared or third-party dynamic dependencies fail the release.
+- A static-linkage verification step checks every default artifact: `ldd` / `llvm23-otool -L` / `llvm23-objdump -p` output is captured and checked against the platform allowlist (kernel vDSO, Apple system frameworks, Windows OS system DLLs). A declared GUI adds only OS libraries on Windows and macOS and nothing on Linux; any other dynamic dependency fails the release.
 - If an agent is declared, verify its artifact for every supported target, including its renamed-executable help/version output and its declared runtime dependencies.
 - No companion files (no `.so`, `.dylib`, `.dll`, no asset bundles, no font directories) ship next to the binary
 - Include two aggregate checksum files covering every other published asset — `sha256.txt` (SHA-256) and `sha512.txt` (SHA-512), standard `{hash}  {filename}` format — uploaded as release assets; neither manifest is included in either list, and both use the same pre-captured asset list; never per-artifact sidecar files
 - Include release notes that describe actual changes
 - Include an SBOM (always — generated via `cargo-cyclonedx`; see PART 10 → "Suggested CI Steps" for the invocation, PART 11 → "Required Tooling" for the tool pin). Include provenance/attestation via `actions/attest-build-provenance` when the release platform supports it; always set `provenance: false` on `docker/build-push-action` steps
-- If GUI packaging exists (MSI, DMG, AppImage, deb, rpm, etc.), the package wraps the GUI artifact ("GUI Build Separation"), or the static binary for a package without a GUI, plus desktop integration metadata; package metadata lives in `packaging/`
+- Packages (MSI, DMG, AppImage, deb, rpm, etc.) wrap the one binary, plus desktop integration metadata; package metadata lives in `packaging/`
 
 ## Docker Rule
 
@@ -1134,7 +1141,7 @@ docker/
 
 ### Toolchain Image
 
-**All Rust projects use `casjaysdev/rust:latest` — never create `docker/Dockerfile.build` or `build-toolchain.yml` for Rust.** The maintained image includes everything any Rust project needs:
+**All Rust projects use `casjaysdev/rust:latest` by default, with no `docker/Dockerfile.build` and no `build-toolchain.yml`.** A genuine custom need the image cannot satisfy allows a `docker/Dockerfile.build` that is `FROM casjaysdev/rust:latest` (extend, never replace) and states the need in a comment at its top; `build-toolchain.yml` then builds it as `{project_org}/{project_name}:build`, and CI pulls that image and never builds it. The maintained image includes everything an ordinary Rust project needs:
 
 - Latest stable toolchain + nightly (minimal profile with miri and rust-src)
 - Components: `rustfmt`, `clippy`, `rust-src`, `rust-analyzer`, `llvm-tools-preview`
@@ -1159,7 +1166,7 @@ docker/
 - `cbindgen` — C header generation from Rust
 - `mdbook`, `mdbook-toc`, `cargo-public-api`, `cargo-spellcheck` — documentation
 - `typos-cli`, `taplo-cli`, `dprint`, `cargo-sort` — code quality
-- `sqlx-cli`, `sea-orm-cli` — database tooling
+- `sqlx-cli`, `sea-orm-cli` — database tooling (no migration is written while migrations are off, "No Migrations")
 - `tokei` — code statistics
 - `cargo-geiger` — unsafe code audit
 - `cargo-chef` — layer caching for Docker builds
@@ -1167,7 +1174,7 @@ docker/
 - `probe-rs` — embedded debugging
 - `bacon` — background cargo runner
 
-CI workflows reference this image directly: `container: image: casjaysdev/rust:latest`. No `cargo install`, no `rustup` in CI, no `ensure-build-image` job, no `build-toolchain.yml`.
+CI workflows reference this image directly: `container: image: casjaysdev/rust:latest`. No `cargo install`, no `rustup` in CI, no `ensure-build-image` job, no `build-toolchain.yml` by default.
 
 ### OCI Annotations (No LABEL Policy)
 
@@ -1257,16 +1264,16 @@ This rule ensures every workflow, Dockerfile, and Makefile keeps working after a
 
 ### Build-Time vs Runtime Linkage of Display Libraries
 
-By default `casjaysdev/rust:latest` carries no GUI-stack C dev libraries at link time. Whether the image ships them or not, the produced release binary MUST NOT have a **link-time** dependency on them. Display-related C libraries reach the binary only via runtime `dlopen`, on demand, when a real GUI session is started.
+By default `casjaysdev/rust:latest` carries no GUI-stack C dev libraries at link time. A release binary never needs one: the Linux GUI loads no display library at link time or at run time ("Built-in GUI").
 
-- **X11**: prefer the pure-Rust `x11rb` crate (no `libX11` involvement at any stage). `x11-dl` is **also acceptable** — it uses runtime `dlopen` and contributes no link-time C dep. Do **not** use `x11`, `xlib-sys`, or any other crate that resolves libX11 symbols at link time.
-- **Wayland**: use `wayland-client` / `wayland-rs` with the `dlopen` feature enabled (or an equivalent runtime-loading mode). The binary then opens `libwayland-client.so` lazily at runtime if Wayland is detected, but contains no link-time dependency on it.
+- **X11**: the pure-Rust `x11rb` crate. Never `x11-dl`, `x11`, `xlib-sys` or another crate that loads or links libX11.
+- **Wayland**: `wayland-client` with its default Rust backend; never the `client_system` or `dlopen` features.
 - **OpenGL / EGL / Vulkan**: when in scope, use Rust loaders that resolve symbols at runtime (e.g., `libloading`, or `glow` / `ash` configured for runtime loading) so the binary stays portable across hosts with different GPU stacks.
-- After every default release build, the static-linkage check (`ldd`, `llvm23-otool -L`, `llvm23-objdump -p`, PART 5 → "Release Artifacts") MUST confirm there is no link-time dependency on `libX11` / `libwayland-client` / `libGL` / `libEGL` / `libVulkan`. A separate GUI artifact may load declared platform libraries at runtime; its check still rejects undeclared or third-party dynamic dependencies. With `x11rb`, `libX11` will not appear in the runtime `dlopen` set either; with `x11-dl` it will appear only when an X11 session is actually used.
+- After every default release build, the static-linkage check (`ldd`, `llvm23-otool -L`, `llvm23-objdump -p`, PART 5 → "Release Artifacts") MUST confirm there is no link-time dependency on `libX11` / `libwayland-client` / `libGL` / `libEGL` / `libVulkan`. The built-in GUI loads none of them on Linux ("Built-in GUI"). A static binary loads none of them at run time either.
 
 ### CI/CD Workflow Pattern
 
-All Rust CI jobs run inside `casjaysdev/rust:latest`. Never `apk add`, `cargo install`, or `rustup` in a workflow `run:` step — every tool is already in the image. No `ensure-build-image` pre-flight, no `build-toolchain.yml`.
+All Rust CI jobs run inside `casjaysdev/rust:latest`. Never `apk add`, `cargo install`, or `rustup` in a workflow `run:` step — every tool is already in the image. No `ensure-build-image` pre-flight, no `build-toolchain.yml` by default.
 
 Canonical job pattern for `ci.yml` / `release.yml`:
 
@@ -1391,6 +1398,8 @@ Embed at build time when practical:
 BUILD_EPOCH="$(date -u +%s)"
 ```
 
+**Seven targets (`build`, `test`, `lint`, `release`, `docker`, `clean`, `help`). DO NOT ADD MORE.**
+
 **Makefile pattern for build metadata and the Docker build macro** (the derived `BUILD_DATE` line sits immediately after the capture):
 
 ```makefile
@@ -1454,14 +1463,20 @@ TARGETS          ?= x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-
 REGISTRY         ?= ghcr.io/$(shell printf '%s' '$(PROJECT_ORG)/$(INTERNAL_NAME)' | tr '[:upper:]' '[:lower:]')
 
 .DEFAULT_GOAL := help
-.PHONY: build release docker test clean help
+.PHONY: build release docker test lint clean help
 
 build:
 	@mkdir -p $(BINDIR) $(CARGO_CACHE) $(CARGO_TARGET)
 	$(CARGO_DOCKER) sh -c "{ [ \$$(du -sm target | cut -f1) -lt $(CARGO_TARGET_MAX_MB) ] || find target -mindepth 1 -delete; } && cargo build --target $(TARGET)"
 	@cp $(CARGO_TARGET)/$(TARGET)/debug/$(PROJECT_NAME) $(BINDIR)/$(PROJECT_NAME)
 
-test:
+# =============================================================================
+# LINT - Static analysis and format checks in Docker, no tests
+# =============================================================================
+lint:
+	@$(CARGO_DOCKER) sh -c 'cargo fmt --check && cargo clippy -- -D warnings && if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh; fi'
+
+test: lint
 	@$(CARGO_DOCKER) sh -c " \
 		mkdir -p \"$(PROJECT_TMP_DIR)/runs\" && \
 		COVDIR=\$$(mktemp -d \"$(PROJECT_TMP_DIR)/runs/run-XXXXXX\") && \
@@ -1512,6 +1527,7 @@ help:
 	@echo "Targets:"
 	@echo "  build    Debug binary to $(BINDIR)/"
 	@echo "  test     Unit tests with coverage"
+	@echo "  lint     Static analysis and format checks, no tests"
 	@echo "  release  Production binaries for all platforms and checksums to $(RELDIR)/"
 	@echo "  docker   Container image for the local platform (no push)"
 	@echo "  clean    Remove $(BINDIR)/ and $(RELDIR)/"
@@ -1590,8 +1606,21 @@ All machine-dependent settings MUST be detected at runtime on the target machine
 - CLI override wins over env; env wins over config; config wins over defaults
 - Secrets must not be stored in world-readable files
 - **Unknown keys are removed:** a key neither this specification nor IDEA.md defines is deleted from the config file when it is loaded, with a `.bak` copy beside it, an atomic rewrite and kept comments
-- **No migrations:** there is no legacy key name, renamed-file upgrade or schema conversion, and none is added until the user declares that migrations start at a named specification version. The application records the `%Y%m%d%H%M` of this specification's title line as `template_version` in its config file; only when `SPEC.md` sets `app_reset` (below) does step 0 of startup act, and then only when the recorded value is missing or older than the reset cutoff `202612301451`: it deletes everything in the application's config, data, cache, log and backup directories except, when they exist, its `ssl/`, `tor/` and `i2p/` directories and the audit log (never following a symbolic link); the audit log and backup directories count only where the application has them, and an updater's copy of the previous binary beside the installed one is not install data and stays with one WARN naming both versions, after which startup runs as an ordinary first run
-- **Existing migrations are removed:** a project that carries migration code deletes all of it (migration files, tools and commands, data conversions, legacy key, path and format handling, schema rebuilds, and their tests and documentation); every schema is written in its final form
+- **Migration support, no migrations:** the application carries an ordered, empty list of migration steps, a runner that at startup applies the steps newer than its record, and a test that runs a fixture step; while the list is empty the runner does nothing and writes nothing. After a step succeeds the runner writes that step's version as the record, so a completed step never runs again; a failed step leaves the record and runs again at the next start, so every step is safe to repeat. A test hands the runner its fixture step; the shipped list holds none. There is no legacy key name, renamed-file upgrade or schema conversion, and none is added until the user declares that migrations start at a named specification version.
+- **Actual migrations are removed:** a project that carries any deletes them (migration steps, files, tools and commands, data conversions, legacy key, path and format handling, schema rebuilds, and their tests and documentation); the list, the runner and its test stay; every schema is written in its final form
+- **A reset or migration cleanup never deletes the defaults in the code (NON-NEGOTIABLE).** "Delete", "wipe", "remove" and "reset" in these rules mean what an install has on its machine (config files, data, cache, log and backup directories, database tables and stored credentials) and the compatibility code named above. The default settings and values written in the code, the schema, the seed and built-in data and the embedded files all stay: they are what a wiped install starts from again.
+- **Why a reset, and what the project does meanwhile.** The changes are too large to migrate, so existing installs are reset instead. While migrations are off the project removes every existing migration and the compatibility code around it, keeps the migration list and runner (rewritten clean, with no step), writes every schema, key and name in its final form, cleans up the code, renames and fixes what is wrong and fixes every bug it finds; nothing is written to keep an old form, name or file working.
+- **The record.** The application records the `%Y%m%d%H%M` of this specification's title line as `spec_version` in its config file (the build constant `{PROJECT_NAME}_SPEC_VERSION`; a test fails when it disagrees with the title line of `AI.md`). A first run is a start that finds neither a record nor anything the application stored before (a database, or a file in its data directory); a missing config file alone does not make it one. A first run writes the record whether or not the reset is on, as the later of the constant and a reached `reset_cutoff`, which counts only while `app_reset` is truthy, and never older than a `reset_floor`; an existing install gets it written only by a reset or the migration runner.
+- **The reset cutoff** is `202612311211`. It moves only when a change to this specification alters a setting or a database schema, and it is never later than the timestamp of the title line; a project's `reset_cutoff` may be later. The cutoff in force is the later of the two that has been reached.
+- **Reset is step 0 of startup, then startup runs as normal.** It deletes only when `SPEC.md` sets `app_reset` or a `reset_floor` (below); without either it only reads the record and gives the one WARN for an install older than the cutoff. It runs when the application starts to do its work, never for `--help`, `--version` or shell completions, before anything creates or changes state, in exactly this order:
+  1. **Paths and instances.** Resolve every app directory. Every instance holds a shared advisory lock on `{config_dir}/instance.lock` (the file and its directory are created when missing) from here until it exits, whether or not its build can reset. A start with a stale record takes that lock exclusive before it changes anything; when it cannot, another instance is running and nothing is touched.
+  2. **Read the record, read-only.** The install is **stale** when it is not a first run and its record is missing or older than the cutoff in force. When it is not stale, startup goes on.
+  3. **Database**, when the application has one: drop every table the application owns, dependent tables first. A remote database itself, and tables that are not the application's, stay. When a configured database cannot be reached, delete nothing, report it and go on; the next start tries again.
+  4. **Wipe the application's own data.** Delete everything in its config, data, cache, log and backup directories (those it has) and its entries in the OS credential store, the config file and `instance.lock` excepted. **Kept, when they exist:** the `ssl/`, `tor/` and `i2p/` directories and an audit log kept as files. A symbolic link is removed and never followed. Nothing outside the directories the application owns is touched: a configured path elsewhere, and every file the user chose, stays and is named in one WARN. The one write outside them is the record in a config file (step 5). An updater's copy of the previous binary beside the installed one is not install data and stays, with one WARN naming both versions.
+  5. **Delete the config file last,** so that an interrupted wipe runs again, then write the new config with the record. A config file outside the directories the application owns is never deleted: its contents stay and only the record in it is written.
+  6. **Continue as normal.** Log one WARN naming the recorded and required versions; everything after is an ordinary first run.
+- An install at or after the cutoff is never reset.
+- **An agent resets too.** A declared agent runs the same step 0 on its own data, with the constants of its own build.
 - **The reset is destructive and asks for no confirmation.** When `SPEC.md` turns it on, it overrides the confirmation rules for destructive actions. The project's README and documentation say so plainly: what is deleted, what is kept, and that there is no backup to restore afterwards.
 - **The reset is off unless `SPEC.md` turns it on (NON-NEGOTIABLE).** These rules delete data, so they apply to a project only when its `SPEC.md` holds this override, and never otherwise:
 
@@ -1603,13 +1632,14 @@ All machine-dependent settings MUST be detected at runtime on the target machine
   ```
 
   - **Only this, only there.** The line `app_reset:` stands under the heading `## App reset` of `SPEC.md`, outside code blocks and comments, with a truthy value ("Boolean Handling"). No file, an absent section or line, a falsey, empty or unrecognized value, or two lines that disagree all mean off. `AI.md` (the example above included), `IDEA.md`, `TODO.AI.md`, a configuration key, an environment variable, a CLI flag and an API call can never turn it on.
-  - **The AI sets and removes it, for two reasons only.** The temporary rule below, and the user asking to turn the reset on or off or to force one; where the two differ the user's word wins. The AI has no other ground to write these lines and never proposes a reset as a fix; the check of `SPEC.md` after a newer cutoff leaves it as it is.
-  - **Decided at build time.** The binary carries one constant, `AppReset`, set from `SPEC.md` when it is built and `false` by default. With `false`, step 0 changes nothing: it only reads the record to give the one WARN below, and drops and deletes nothing. A test fails when the constant and `SPEC.md` disagree.
-  - **Off and behind the cutoff:** nothing is deleted; one WARN says the install is older than the cutoff and `app_reset` is not set, and startup continues.
+  - **The AI sets and removes it, for two reasons only.** The temporary rule below, and the user asking to turn the reset on or off or to force one; where the two differ the user's word wins. Beyond these, its only write is a newer `reset_cutoff` for a breaking change in a project that already has the reset on (below); it has no other ground to write these lines and never proposes a reset as a fix; the check of `SPEC.md` after a newer cutoff leaves it as it is.
+  - **Decided at build time.** The binary carries one constant, `AppReset`, set from `SPEC.md` when it is built and `false` by default. With `false` and no floor, step 0 changes nothing but its lock file (the record of a first run is written by normal startup, not by step 0): it only reads the record to give the one WARN below, and drops and deletes nothing. A test fails when the constant and `SPEC.md` disagree.
+  - **Off and behind the cutoff:** an install older than the `reset_floor` below is reset; any other is left as it is, one WARN says it is older than the cutoff and `app_reset` is not set, and startup continues.
   - **On:** an install is still reset only when its record is older than the cutoff, so a restart never resets it twice.
-  - **`reset_cutoff` (optional).** A `%Y%m%d%H%M` under the same heading, read only while `app_reset` is truthy. The cutoff in force is the later of it and this specification's, and the value recorded at first run is the later of it and the title line's timestamp, so one value resets an install exactly once. To force another reset, the AI sets a newer value (the current time, `date +%Y%m%d%H%M`) when the user asks. A value that is not twelve digits or lies in the future fails the build. It is set at build time as the constant `AppResetCutoff`.
-  - **Turning it off:** `app_reset: false`, or removing the section once the temporary rule below is gone; the project is then built again, and no reset code runs.
-- **Temporary, while migrations are off: the AI turns the reset on.** In every project the AI adds the override to `SPEC.md` (creating the file when there is none) when it next works on the project, with the extra line `set_by: specification` under the same heading. It adds nothing when `SPEC.md` already has an `app_reset` line, and never changes a line the user decided, `app_reset: false` included. When this specification no longer holds this paragraph, the AI removes every `## App reset` section marked `set_by: specification`, and the next build carries no reset.
+  - **`reset_cutoff` (optional).** A `%Y%m%d%H%M` under the same heading, read only while `app_reset` is truthy. The cutoff in force is the later of it and this specification's, and the value recorded at first run is the later of it and the title line's timestamp, so one value resets an install exactly once. The AI sets a newer value (the current time, `date -u +%Y%m%d%H%M`) when the user asks for another reset, or for the point the user names, and on its own, in the same commit, whenever it makes a breaking change in a project whose `app_reset` is truthy: a setting or the database schema changes in a way an existing install cannot take as it is (a rename, a removal, a type or constraint change, data that would have to move). An addition with a default is not one. A date or time the user gives in any form (`10pm two days from now`, `jan 16, 26`, `tonight`) is converted by the AI to `YYYYMMDDHHMM`: it is read as the user's local time and written in UTC, a date without a time means 00:00, a date without a year the current year, and the AI states the result back in both, asking only when the words fit two different moments. A value in the future is allowed and takes effect when that time is reached: until then it counts neither in the comparison nor in the value recorded at first run, so the first start after it resets an install made before it. A value that is not twelve digits fails the build. It is set at build time as the constant `AppResetCutoff`.
+  - **`reset_floor`: installs from before migrations are always reset.** When the user has the reset turned off so that migrations start, the AI sets `app_reset: false` and writes `reset_floor: {the cutoff then in force}` under the same heading, in the same commit. From then on an install whose record is missing or older than the floor is reset in every later build, whatever `app_reset` says and however many builds it skipped; an install at or above the floor is never reset and is migrated. The floor is never lowered or removed, it is set at build time as the constant `AppResetFloor`, and a project that never had the reset on has none. While `app_reset` is off, the floor is the cutoff the steps below compare against.
+  - **Turning it off:** `app_reset: false` together with `reset_floor`, as above; the section then stays in `SPEC.md`. A project that never had the reset on removes the section, or keeps `app_reset: false`.
+- **Temporary, while migrations are off: the AI turns the reset on.** A new project, one with no application code when the AI first works on it, has no install to reset: the AI adds nothing there. In every other project the AI adds the override to `SPEC.md` (creating the file when there is none) when it next works on the project, with the extra line `set_by: specification` under the same heading. It adds nothing when `SPEC.md` already has an `app_reset` line, and never changes a line the user decided, `app_reset: false` included. When this specification no longer holds this paragraph, the AI turns every `## App reset` section marked `set_by: specification` into `app_reset: false` with its `reset_floor`, as above.
 - **A newer reset cutoff also regenerates the project's Markdown.** The AI reads and does everything in PARTS 0–4 again: every Markdown file this specification has the project generate (loaders, `.claude/rules/`, README, license notices) is regenerated from the current `AI.md`, and generated rules and files it no longer defines are removed; a hand-written document is brought up to date, not deleted. `AI.md` is never changed by this. `IDEA.md` is not regenerated but is updated wherever it relies on a rule, key, name or feature of an older `AI.md`, without changing the product it describes. `SPEC.md` is checked against the current `AI.md`: an entry that is now covered or contradicted is removed or corrected. `TODO.AI.md` keeps only items that still apply. The regenerated `CLAUDE.md` records the cutoff, so this happens once per cutoff.
 
 ## Logging & Log Rotation
@@ -1831,6 +1861,43 @@ constructing styles and fall back to `Style::default()` (no `fg`/`bg`) when
 it returns `false`. Raw ANSI escapes in the CLI path must use the same
 resolved result.
 
+## Project Commands
+
+**The binary's own commands, such as `{project_name} search` or `{project_name} --dir {dir} restore {backup}`, exist only when `IDEA.md` declares them.** They are declared under `## Business logic`; a project with no commands has no section. The AI never invents, renames or removes one.
+
+```markdown
+### Commands
+
+| Command | Arguments | Flags | Description |
+|---------|-----------|-------|-------------|
+| `search` | `<query>` | `--limit {n}=20` | Search the entries |
+| `ls` | `[path]` | `--sort {name\|size}=name` | List entries |
+| `remote add` | `<name> <url>` | `--force` | Add a remote |
+| `restore` | `<backup>` | - | Restore a backup |
+
+### Global flags
+
+| Flag | Value | Default | Config key | Description |
+|------|-------|---------|------------|-------------|
+| `--dir` | `{dir}` | current directory | `defaults.dir` | Work in this directory |
+```
+
+| Part | Rule |
+|------|------|
+| **Command** | Lowercase words with hyphens; a space makes a nested command (`remote add`). No aliases unless the table lists them |
+| **Arguments** | `<name>` is required, `[name]` is optional, `...` after the name takes several; `--` ends flag parsing |
+| **Flags** | Long form only (`--name value` and `--name=value`); `{a\|b}` lists the allowed values; `=x` is the default; a flag with no value is boolean and takes every truthy and falsey value |
+| **Global flags** | Declared by the project, valid before or after the command. A flag with a stored default names its config key, `defaults.{flag}` |
+| **Built-in names** | No project command or flag reuses a built-in name. The universal flags keep their meaning and are never redefined. |
+| **Order** | `{project_name} [global flags] [command [command flags] [arguments]]`; with no command the binary behaves as this specification says for no arguments |
+| **Errors** | An unknown command or flag, a missing argument or a bad value is a usage error: the message names it, shows the command's help and exits `2`. A failed command exits `1` |
+| **Help** | `--help` lists the commands with their descriptions; `{command} --help` shows that command's arguments, flags and defaults, and never needs privileges |
+| **Completion and man page** | Every command and flag is in the shell completions and the man page |
+| **Text** | Descriptions and messages use translation keys; command and flag names are never translated |
+| **Output** | Follows the color, `NO_COLOR` and TTY rules; machine-readable output goes to stdout and messages to stderr |
+| **Implementation** | `clap`, never hand-rolled parsing; each command is one handler that calls the same service code the GUI and TUI use, never a second implementation |
+| **Tests** | Each command has tests for success, a usage error and a failure, and for `--help` |
+
 ## Theme System (GUI / TUI / CLI)
 
 **Default: dark. Always.** Every GUI and TUI supports three modes:
@@ -2024,7 +2091,7 @@ docker run --rm \
 
 | Spec element | Required test |
 |--------------|---------------|
-| Ordered sequence (startup and shutdown, first-run steps, migrations) | Assert the order, not only the end state. Example: the spec orders the settings migration before the UI reads settings; a start that reads first fails the test. A unit test records the named steps with fakes; the integration or instrumented test confirms the real result |
+| Ordered sequence (startup and shutdown, first-run steps) | Assert the order, not only the end state. Example: the spec orders loading the settings before the UI reads them; a start that reads first fails the test. A unit test records the named steps with fakes; the integration or instrumented test confirms the real result |
 | Checklist item (`□`, `- [ ]`) that describes observable behavior | One test per item that fails when the item is violated; an item no test can observe (wording, documentation) is checked in review |
 | MUST / NEVER rule | A positive and a negative test (a POST-only action rejects any other method; a value that must never be logged never appears in the log) |
 | Defined error, status, exit code or message | A test that triggers it and asserts the exact code and message |
@@ -2238,7 +2305,7 @@ Every project ships workflow files for all five CI/CD providers. Same gates, dif
 1. **Security-only workflows** (secret scan, SHA/digest policy, dependency audit) — no build dependency; safe to add anytime
 2. **`ci.yml`, `release.yml` and `docker.yml`** — add **last**, only after all code is complete, `make test` passes, and the lint gate is clean; these trigger a full build on push and will fail immediately if the code is not ready
 
-Rust projects never have `build-toolchain.yml` — `casjaysdev/rust:latest` is maintained externally and needs no per-project rebuild workflow.
+Rust projects have no `build-toolchain.yml` by default — `casjaysdev/rust:latest` is maintained externally and needs no per-project rebuild workflow; the workflow exists only beside a justified `docker/Dockerfile.build`.
 
 | Provider | Workflow location | Syntax |
 |----------|------------------|--------|
@@ -3220,14 +3287,14 @@ Drift between `Cargo.lock` and the generated section of `LICENSE.md` is a CI fai
 - [ ] `site.txt` exists only if there is a real official site URL
 - [ ] `docker/Dockerfile` (always, when project ships a container), `docker/Dockerfile.dev` (project-specific — when a debug-mode image is shipped), `docker/docker-compose.yml`, `docker/docker-compose.dev.yml`, `docker/docker-compose.test.yml`, and `docker/rootfs/usr/local/bin/entrypoint.sh` exist as needed; `Dockerfile` is the runtime image
 - [ ] `.dockerignore` exists at project root with Rust-specific entries (`target/`, plus the standard exclusions from `dockerfile_conventions.md` → ".dockerignore")
-- [ ] `docker/Dockerfile.build` does not exist — Rust projects always use `casjaysdev/rust:latest` directly; no custom toolchain image is ever needed
+- [ ] `docker/Dockerfile.build` does not exist unless a genuine custom need justifies it (then `FROM casjaysdev/rust:latest`, the reason in a comment at its top) — Rust projects use `casjaysdev/rust:latest` by default
 - [ ] If IDEA.md documents a `*-sys` exception requiring system dev libs at build time, only the minimum set needed by that crate is added to the image — by default the image carries no GUI-stack C dev libs (PART 0 → "Rust-Only Application")
 - [ ] If GUI is in scope, X11 and Wayland forwarding sample commands are documented and work against real Xorg/XWayland and Wayland sessions
 - [ ] `rust-toolchain.toml` pins the toolchain; `.cargo/release-paths.toml` remaps paths and sets the static-link rustflags of the four statically linked targets for release builds; no `.cargo/config.toml` sets `+crt-static`
 - [ ] `Cargo.toml` release profile uses `opt-level = "z"`, `lto = true`, `codegen-units = 1`, `strip = true`, `panic = "abort"`
 - [ ] Repo has `assets/` (build-time source) and a Rust embedding module (`include_bytes!` / `rust-embed`) wiring it into the binary
 - [ ] No source files in any language other than Rust contribute to the binary (small Docker shell helpers excepted)
-- [ ] `Makefile` exists with exactly the targets `build`, `release`, `docker`, `test`, `clean`, `help`
+- [ ] `Makefile` exists with exactly the targets `build`, `release`, `docker`, `test`, `lint`, `clean`, `help`
 - [ ] `deny.toml` exists at project root with the spec's default allowlist / denylist (PART 11 → "License Compliance")
 - [ ] `about.toml` and `about.hbs` exist at project root and `cargo-about` produces the third-party attribution section
 - [ ] `cargo-deny`, `cargo-about`, and `cargo-cyclonedx` are pre-installed in the Docker image
@@ -3236,12 +3303,12 @@ Drift between `Cargo.lock` and the generated section of `LICENSE.md` is a CI fai
 
 ## Implementation Checklist
 
-- [ ] `ci.yml` and `release.yml` use `container: image: casjaysdev/rust:latest` — no `ensure-build-image` pre-flight, no `build-toolchain.yml`
+- [ ] `ci.yml` and `release.yml` use `container: image: casjaysdev/rust:latest` — no `ensure-build-image` pre-flight, no `build-toolchain.yml` (a justified `docker/Dockerfile.build` replaces this with its pulled `:build` image)
 - [ ] Core logic is shared across the GUI, TUI and CLI surfaces declared in IDEA.md
 - [ ] Runtime mode auto-detect follows GUI → TUI → CLI priority among the surfaces declared in IDEA.md
 - [ ] If GUI is declared, it is not auto-selected in SSH/MOSH/remote-shell contexts
 - [ ] If GUI is in scope, both X11 and Wayland backends are supported and runtime-selected
-- [ ] Display I/O has no **link-time** C dependency: X11 via `x11rb` (pure Rust) or `x11-dl` (dlopen); Wayland via `wayland-client` / `wayland-rs` with the `dlopen` feature
+- [ ] Display I/O loads no C library: X11 via `x11rb`, Wayland via `wayland-client` without `client_system`
 - [ ] If TUI is declared, it is avoided for `TERM=dumb`, non-TTY, and plain-output contexts
 - [ ] If CLI is declared, it works for non-interactive/scripted use
 - [ ] If CLI is declared, `--shell completions` and `--shell init` work in every supported shell, and completion works in any position and order
@@ -3259,6 +3326,7 @@ Drift between `Cargo.lock` and the generated section of `LICENSE.md` is a CI fai
 - [ ] Docs and examples use Cargo/Rust terminology — wrapped in Docker invocations
 - [ ] No build/test/run instructions tell the user to invoke cargo on the host
 - [ ] If IDEA.md declares an RFC protocol daemon: the PART 14 daemon checklist passes
+- [ ] The instance model of "Instance Models" is implemented: a single-instance app hands a second launch to the running one; many-instance apps write shared state atomically
 - [ ] If IDEA.md declares a local client/server (IPC) split: sockets live in `$XDG_RUNTIME_DIR/{project_name}/` with `0700`/`0600` modes, the main-socket registry model is implemented, and no TCP listener exists (PART 2 → "Local Client/Server (IPC) Mode")
 - [ ] Keep project work inside `{project_dir}`; paths outside it are not governed by this template, and must not be inspected or changed as a workaround
 - [ ] Research uncertain or changing facts using current authoritative documentation, standards/RFCs, release notes, security advisories/CVEs, or other relevant sources before deciding
@@ -3300,14 +3368,22 @@ rerun the lint gate until it passes.
 - [ ] No unsafe downloaded-code execution
 - [ ] Dependency/license/security checks remain enabled
 
+## No Migrations and Reset Checklist
+
+- [ ] The migration list and its runner exist, with a fixture test, and the list is empty: no migration step, conversion, backfill or legacy key handling ("No Migrations")
+- [ ] Every table is written in its final form; no `ADD COLUMN` older than the reset cutoff
+- [ ] The version is recorded at first run as `spec_version`
+- [ ] The reset exists only when `SPEC.md` sets `app_reset` truthy or a `reset_floor`; `AppReset`, `AppResetCutoff` and `AppResetFloor` are build-time constants and a test fails when they disagree with `SPEC.md`; an install older than the floor is reset with `app_reset` off
+- [ ] A database is SQLite in `{data_dir}/db/`
+
 ## Release Checklist
 
 - [ ] CI version comes from the pushed tag (a leading `v` or `V` stripped); only the Makefile reads `release.txt`
 - [ ] Official site comes from `site.txt` when present
 - [ ] Release notes match actual changes
 - [ ] Aggregate `sha256.txt` and `sha512.txt` manifests are published as release assets, covering every other artifact and excluding both manifests from their lists
-- [ ] Each default release artifact is a single statically linked binary with no companion `.so` / `.dylib` / `.dll` / asset bundle; GUI artifacts follow "GUI Build Separation"
-- [ ] Static-linkage check (`ldd` / `llvm23-otool -L` / `llvm23-objdump -p`) was run and recorded for every default artifact; any GUI artifact has its separate platform-runtime check
+- [ ] Each default release artifact is a single statically linked binary with no companion `.so` / `.dylib` / `.dll` / asset bundle
+- [ ] Static-linkage check (`ldd` / `llvm23-otool -L` / `llvm23-objdump -p`) was run and recorded for every default artifact
 - [ ] `LICENSE.md` regenerated and committed if `Cargo.lock` changed; CI license-drift check is green
 - [ ] Release materials accurately identify the project license and separately licensed components; required copyleft, source, relinking, replacement, and notice obligations are met
 - [ ] Artifact filenames follow `{project_name}-{platform}-{arch}{.ext}` with `-musl`/vendor/ABI tokens stripped
@@ -3336,9 +3412,9 @@ A compliant Rust project following this specification:
 - preserves the governance/documentation discipline of this specification
 - models a single-binary, fully self-contained Rust application built around GUI / TUI / CLI surfaces (plus the conditional RFC protocol daemon mode of PART 14 and the conditional local client/server IPC mode of PART 2)
 - ships exclusively Rust source code (small Docker shell helpers excepted)
-- produces one default statically linked binary per target with all assets embedded, plus the separate GUI artifact when IDEA.md declares a GUI
+- produces one default statically linked binary per target with all assets embedded
 - runs end-to-end from the binary alone on an air-gapped machine
-- supports both X11 and Wayland on Linux/BSD when GUI is in scope
+- supports both X11 and Wayland on Linux when GUI is in scope (a BSD GUI is not supported yet)
 - builds, tests, and runs only inside the project's Docker image — never on the host
 - auto-selects GUI, then TUI, then CLI using environment-aware detection
 - uses optional explicit privilege escalation only when requested
@@ -3500,7 +3576,7 @@ maintainer_email: jane@example.com
 - Title can be empty; body cannot
 
 **Platform constraints:**
-- GUI requires X11 or Wayland on Linux/BSD (PART 0 → "X11 AND Wayland Are Both Required")
+- GUI requires X11 or Wayland on Linux (PART 0 → "X11 AND Wayland Are Both Required"); a BSD GUI is not supported yet
 - No internet access required; works fully offline (PART 0 → "Self-Contained Assets")
 
 **Trust boundaries & abuse cases:**
@@ -3512,7 +3588,7 @@ maintainer_email: jane@example.com
 **Outbound network use:** none
 
 **Stored data location (per-user):**
-- Notes database: `~/.local/share/casjay/notes/notes.db`
+- Notes database: `~/.local/share/casjay/notes/db/notes.db`
 - Config: `~/.config/casjay/notes/config.toml`
 - Cache: `~/.cache/casjay/notes/`
 
@@ -3585,7 +3661,7 @@ maintainer_email: jane@example.com
 - HTTPS GET to feed URLs the user adds. TLS via `rustls` (PART 9 → "Security-First Design"). No telemetry, no tracking, no third-party analytics.
 
 **Stored data location (per-user):**
-- Feed / item database: `~/.local/share/casjay/feeds/feeds.db`
+- Feed / item database: `~/.local/share/casjay/feeds/db/feeds.db`
 - Config: `~/.config/casjay/feeds/config.toml`
 - Cache (article bodies, images): `~/.cache/casjay/feeds/`
 

@@ -286,7 +286,11 @@ fn ensure_service_account() -> std::io::Result<(nix::unistd::Uid, nix::unistd::G
 /// anchored on the frozen `internal_org`/`internal_name` pair
 /// (`casapps`/`cashttpd`) so a project/org rename never moves user data.
 pub mod paths {
-    use std::path::PathBuf;
+    use std::{
+        ffi::OsStr,
+        fs, io,
+        path::{Path, PathBuf},
+    };
 
     const INTERNAL_ORG: &str = "casapps";
     const INTERNAL_NAME: &str = "cashttpd";
@@ -399,9 +403,79 @@ pub mod paths {
         }
     }
 
+    /// Clears known app roots without traversing a symbolic link.
+    pub(crate) fn reset_app_directories_at(
+        roots: &[PathBuf],
+        config_file: &Path,
+    ) -> io::Result<()> {
+        let mut cleared = Vec::new();
+        for root in roots {
+            if !root.is_absolute() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("app reset path is not absolute: {}", root.display()),
+                ));
+            }
+            if cleared.contains(root) {
+                continue;
+            }
+            clear_directory_contents(root, config_file)?;
+            cleared.push(root.clone());
+        }
+        match fs::symlink_metadata(config_file) {
+            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("app config is a directory: {}", config_file.display()),
+                ));
+            }
+            Ok(_) => fs::remove_file(config_file)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        Ok(())
+    }
+
+    fn clear_directory_contents(root: &Path, config_file: &Path) -> io::Result<()> {
+        let metadata = match fs::symlink_metadata(root) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("app reset root is not a real directory: {}", root.display()),
+            ));
+        }
+
+        for entry in fs::read_dir(root)? {
+            let entry = entry?;
+            let path = entry.path();
+            if path == config_file {
+                continue;
+            }
+            let name = entry.file_name();
+            let metadata = fs::symlink_metadata(&path)?;
+            let protected = ["ssl", "tor", "i2p"]
+                .iter()
+                .any(|protected| name == OsStr::new(protected));
+            if protected && (metadata.is_dir() || metadata.file_type().is_symlink()) {
+                continue;
+            }
+            if metadata.is_dir() && !metadata.file_type().is_symlink() {
+                fs::remove_dir_all(&path)?;
+            } else {
+                fs::remove_file(&path)?;
+            }
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
+        use std::fs;
 
         #[test]
         fn config_data_log_dirs_are_distinct_and_non_empty() {
@@ -413,6 +487,76 @@ pub mod paths {
             assert!(!l.as_os_str().is_empty());
             assert_ne!(c, d);
             assert_ne!(d, l);
+        }
+
+        #[test]
+        fn reset_removes_app_contents_and_keeps_network_directories() {
+            let root = crate::common::test_support::unique_dir("app-reset");
+            let config = root.join("config");
+            fs::create_dir_all(config.join("ssl")).unwrap();
+            fs::create_dir_all(config.join("tor")).unwrap();
+            fs::create_dir_all(config.join("i2p")).unwrap();
+            fs::create_dir_all(config.join("projects")).unwrap();
+            fs::write(config.join("config.yaml"), "old config").unwrap();
+            fs::write(config.join("config.yaml.bak"), "old backup").unwrap();
+            fs::write(config.join("ssl/key"), "kept").unwrap();
+            fs::write(config.join("tor/key"), "kept").unwrap();
+            fs::write(config.join("i2p/key"), "kept").unwrap();
+            fs::write(config.join("projects/project.yaml"), "old config").unwrap();
+
+            reset_app_directories_at(std::slice::from_ref(&config), &config.join("config.yaml"))
+                .unwrap();
+
+            assert!(!config.join("config.yaml").exists());
+            assert!(!config.join("config.yaml.bak").exists());
+            assert!(!config.join("projects").exists());
+            for directory in ["ssl", "tor", "i2p"] {
+                assert_eq!(
+                    fs::read_to_string(config.join(directory).join("key")).unwrap(),
+                    "kept"
+                );
+            }
+            fs::remove_dir_all(root).unwrap();
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn reset_removes_symlinks_without_following_them() {
+            use std::os::unix::fs::symlink;
+
+            let root = crate::common::test_support::unique_dir("app-reset-symlink");
+            let app = root.join("app");
+            let outside = root.join("outside");
+            fs::create_dir_all(&app).unwrap();
+            fs::create_dir_all(&outside).unwrap();
+            fs::write(outside.join("keep"), "outside").unwrap();
+            symlink(&outside, app.join("link")).unwrap();
+
+            reset_app_directories_at(std::slice::from_ref(&app), &app.join("config.yaml")).unwrap();
+
+            assert!(!app.join("link").exists());
+            assert_eq!(fs::read_to_string(outside.join("keep")).unwrap(), "outside");
+            fs::remove_dir_all(root).unwrap();
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn reset_rejects_a_symlink_root_without_touching_its_target() {
+            use std::os::unix::fs::symlink;
+
+            let root = crate::common::test_support::unique_dir("app-reset-root-symlink");
+            let outside = root.join("outside");
+            let link = root.join("app");
+            fs::create_dir_all(&outside).unwrap();
+            fs::write(outside.join("keep"), "outside").unwrap();
+            symlink(&outside, &link).unwrap();
+
+            assert!(
+                reset_app_directories_at(std::slice::from_ref(&link), &link.join("config.yaml"))
+                    .is_err()
+            );
+            assert_eq!(fs::read_to_string(outside.join("keep")).unwrap(), "outside");
+            fs::remove_dir_all(root).unwrap();
         }
     }
 }

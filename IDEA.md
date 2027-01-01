@@ -26,6 +26,10 @@ internal_org: casapps
   Linux/BSD, the user theme registry setting on Windows, or the system
   appearance preference on macOS; it falls back to dark when unavailable.
 
+**Instance model:** Many independent instances. Each launch runs as its own
+process; instances share the user's config and data directories, with atomic
+writes and file locks around read-modify-write operations.
+
 **Protocol server declaration:** cashttpd is a foreground HTTP protocol
 server. It implements HTTP/1.1 (RFC 9110, RFC 9111, and RFC 9112), HTTP/2
 (RFC 9113), and, when TLS is enabled, HTTP/3 (RFC 9114) over QUIC (RFC 9000).
@@ -81,11 +85,21 @@ TLS uses RFC 8446. It does not define a proprietary wire protocol.
 - **Configuration:** Combine built-in defaults, global configuration,
   project-specific configuration, environment variables, and CLI overrides.
   A running server reloads supported configuration changes. Configuration
-  files record the current AI.md template version. Unknown keys are removed
-  with a sibling `.bak` file and an atomic rewrite that preserves comments.
-  Files missing the template version or older than the declared reset cutoff
-  are recreated from defaults and require user reconfiguration; there are no
-  key or schema migrations.
+  files record the current AI.md specification version as `spec_version`.
+  Unknown keys are removed with a sibling `.bak` file and an atomic rewrite
+  that preserves comments.
+  This build resets an existing install with a missing `spec_version` or one
+  older than cutoff `202612312214`; a true first run receives the current
+  version directly. Users must reconfigure after a reset.
+  It deletes the contents of standard app config, data, and log directories,
+  including generated TLS certificates and config backup files. It keeps
+  `ssl/`, `tor/`, and `i2p/` directories and any audit log if present. There
+  is no separate cache or audit log in cashttpd. Configured paths outside app
+  directories are left untouched, named in the reset warning, and external
+  config files keep their contents while only `spec_version` is updated.
+  There is no backup to restore. A migration runner and empty migration list
+  are kept for fixture coverage; no production migration or legacy-key
+  conversion runs.
 - **Logging:** Keep separate HTTP access and error logs locally. Configure
   each stream's safe filename and record format through
   `logging.protocol.http.access` and `logging.protocol.http.error`. General
@@ -99,7 +113,7 @@ TLS uses RFC 8446. It does not define a proprietary wire protocol.
   TLS, static-file behavior, script handlers, security headers, proxy
   settings, `daemon.shutdown_timeout`, and optional `daemon.sidecar` settings
   (`enabled`, `address`, required `port`, and service tokens). Configuration
-  is local YAML and records the AI.md `template_version` at its root.
+  is local YAML and records the AI.md `spec_version` at its root.
 - **Request records:** Timestamp, method, path, handler, status, and applicable
   request metadata are kept in bounded in-memory aggregates. HTTP access logs
   include the peer IP, request method and path, status, response size,

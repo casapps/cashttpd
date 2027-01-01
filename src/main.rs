@@ -14,6 +14,16 @@ mod support;
 mod ui;
 
 fn main() {
+    let args = std::env::args().collect::<Vec<_>>();
+    if !is_read_only_invocation(&args) {
+        match config::startup_step_zero(&args) {
+            Ok(()) => {}
+            Err(error) => {
+                eprintln!("ERROR: application reset failed: {error}");
+                std::process::exit(74);
+            }
+        }
+    }
     if rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .is_err()
@@ -25,12 +35,54 @@ fn main() {
         eprintln!("cashttpd: invalid localization catalogs: {error}");
         std::process::exit(78);
     }
-    let args = std::env::args().collect::<Vec<_>>();
-
     let mode = ui::detect_ui_mode(&args);
 
     match mode {
         ui::UiMode::Tui => ui::tui::run(),
         ui::UiMode::Cli => ui::cli::run(),
+    }
+}
+
+fn is_read_only_invocation(args: &[String]) -> bool {
+    args.iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--help"
+                | "-h"
+                | "--version"
+                | "-V"
+                | "--config-test"
+                | "--licenses"
+                | "--credits"
+                | "--shell"
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_read_only_invocation;
+
+    #[test]
+    fn metadata_and_config_validation_commands_skip_startup_reset() {
+        for flag in [
+            "--help",
+            "-h",
+            "--version",
+            "-V",
+            "--config-test",
+            "--licenses",
+            "--credits",
+            "--shell",
+        ] {
+            assert!(is_read_only_invocation(&[
+                "cashttpd".to_string(),
+                flag.to_string()
+            ]));
+        }
+        assert!(!is_read_only_invocation(&[
+            "cashttpd".to_string(),
+            "serve".to_string()
+        ]));
     }
 }

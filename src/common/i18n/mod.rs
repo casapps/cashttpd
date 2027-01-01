@@ -4,12 +4,12 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 const CATALOGS: [&str; 6] = [
-    include_str!("../../data/locales/en.json"),
-    include_str!("../../data/locales/es.json"),
-    include_str!("../../data/locales/fr.json"),
-    include_str!("../../data/locales/de.json"),
-    include_str!("../../data/locales/it.json"),
-    include_str!("../../data/locales/ar.json"),
+    include_str!("locales/en.json"),
+    include_str!("locales/es.json"),
+    include_str!("locales/fr.json"),
+    include_str!("locales/de.json"),
+    include_str!("locales/it.json"),
+    include_str!("locales/ar.json"),
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

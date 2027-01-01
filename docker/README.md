@@ -58,6 +58,10 @@ Then from the host:
 curl -v http://localhost:59123/
 ```
 
+The image healthcheck probes the HTTP listener directly. Any response below
+500 counts as healthy, so an empty site that returns `403` does not fail the
+container healthcheck. Connection failures and server errors fail it.
+
 ## Base-dir auto-detection
 
 `docker/rootfs/usr/local/bin/entrypoint.sh` picks a `--dir` automatically

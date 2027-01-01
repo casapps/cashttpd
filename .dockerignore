@@ -29,4 +29,6 @@ Thumbs.db
 
 # docs and meta
 *.md
+!AI.md
+!SPEC.md
 !LICENSE.md

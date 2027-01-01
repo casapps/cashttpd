@@ -14,11 +14,14 @@ DOCKER_CPU_SHARES ?= 256
 DOCKER_TIMEOUT    ?= 3600
 CARGO_TARGET_MAX_MB ?= 40960
 COVERAGE_MINIMUM     ?= 60
-VERSION           ?= $(shell v=; [ -r release.txt ] && v=$$(tr -d '[:space:]' < release.txt); if [ -n "$$v" ]; then echo "$$v"; else git rev-parse --short=7 HEAD 2>/dev/null || echo devel; fi)
+TARGET              ?= x86_64-unknown-linux-musl
+VERSION             ?= $(shell v=; [ -r release.txt ] && v=$$(tr -d '[:space:]' < release.txt); if [ -n "$$v" ]; then echo "$$v"; else git rev-parse --short=7 HEAD 2>/dev/null || date -u +%Y%m%d%H%M; fi)
+VERSION             := $(VERSION)
 COMMIT_ID         := $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo N/A)
 BUILD_EPOCH       := $(shell date -u +%s)
 BUILD_DATE        := $(shell date -u -d '@$(BUILD_EPOCH)' +%Y-%m-%dT%H:%M:%SZ)
 SOURCE_URL        := $(shell git remote get-url origin | sed -E 's#^git@([^:]+):#https://\1/#; s#\.git$$##')
+TRIM_CARGO_TARGET = { [ $$(du -sm target | cut -f1) -lt $(CARGO_TARGET_MAX_MB) ] || find target -mindepth 1 -delete; }
 
 CARGO_DOCKER := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthcheck \
 	--name "$(PROJECT_NAME)-$$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
@@ -27,17 +30,18 @@ CARGO_DOCKER := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthcheck
 	-v "$(PWD):/app" -v "$(PROJECT_TMP_DIR):$(PROJECT_TMP_DIR)" \
 	-v "$(CARGO_CACHE)/registry:/usr/local/share/cargo/registry" \
 	-v "$(CARGO_CACHE)/git:/usr/local/share/cargo/git" \
+	-v "$(CARGO_TARGET):/app/target" \
 	-w /app -e CARGO_HOME=/usr/local/share/cargo \
-	-e CARGO_TARGET_DIR=$(CARGO_TARGET) -e VERSION=$(VERSION) \
+	-e CARGO_TARGET_DIR=/app/target -e VERSION=$(VERSION) \
 	-e COMMIT_ID=$(COMMIT_ID) -e BUILD_EPOCH=$(BUILD_EPOCH) \
 	$(PROJECT_IMAGE)
 
 .DEFAULT_GOAL := help
-.PHONY: build release docker test clean help
+.PHONY: build test lint release docker clean help
 
 build:
 	@mkdir -p "$(CARGO_CACHE)/registry" "$(CARGO_CACHE)/git" "$(CARGO_TARGET)" "$(BINDIR)"
-	$(CARGO_DOCKER) sh -c '{ [ "$$(du -sm "$(CARGO_TARGET)" | cut -f1)" -lt $(CARGO_TARGET_MAX_MB) ] || find "$(CARGO_TARGET)" -mindepth 1 -delete; } && cargo build && cp "$(CARGO_TARGET)/debug/$(PROJECT_NAME)" "$(BINDIR)/$(PROJECT_NAME)"'
+	$(CARGO_DOCKER) sh -c '$(TRIM_CARGO_TARGET) && cargo build --target $(TARGET) && cp "/app/target/$(TARGET)/debug/$(PROJECT_NAME)" "$(BINDIR)/$(PROJECT_NAME)"'
 
 release:
 	@mkdir -p "$(CARGO_CACHE)/registry" "$(CARGO_CACHE)/git" "$(CARGO_TARGET)" "$(RELDIR)"
@@ -75,9 +79,13 @@ docker:
 		--annotation "manifest:org.opencontainers.image.revision=$(COMMIT_ID)" \
 		-t $(PROJECT_NAME):$(VERSION) -t $(PROJECT_NAME):latest .
 
-test:
+lint:
 	@mkdir -p "$(CARGO_CACHE)/registry" "$(CARGO_CACHE)/git" "$(CARGO_TARGET)"
-	$(CARGO_DOCKER) sh -c 'python3 -B tests/test_ci_tools.py && { [ "$$(du -sm "$(CARGO_TARGET)" | cut -f1)" -lt $(CARGO_TARGET_MAX_MB) ] || find "$(CARGO_TARGET)" -mindepth 1 -delete; } && cargo fmt --all --check && RUST_TEST_THREADS=1 cargo llvm-cov --workspace --all-features --fail-under-lines $(COVERAGE_MINIMUM)'
+	@$(CARGO_DOCKER) sh -c 'cargo fmt --check && cargo clippy -- -D warnings && if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh; fi'
+
+test: lint
+	@mkdir -p "$(CARGO_CACHE)/registry" "$(CARGO_CACHE)/git" "$(CARGO_TARGET)"
+	$(CARGO_DOCKER) sh -c 'python3 -B tests/test_ci_tools.py && { [ "$$(du -sm /app/target | cut -f1)" -lt $(CARGO_TARGET_MAX_MB) ] || find /app/target -mindepth 1 -delete; } && RUST_TEST_THREADS=1 cargo llvm-cov --workspace --all-features --fail-under-lines $(COVERAGE_MINIMUM)'
 	bash "$(PWD)/tests/run-interop.sh"
 
 clean:
@@ -89,6 +97,7 @@ help:
 	@echo "  build   Build the debug binary into the project temp directory"
 	@echo "  release Build static release binaries and aggregate checksums"
 	@echo "  docker  Build the local production image"
-	@echo "  test    Format, run workspace coverage, and execute Docker interoperability tests"
+	@echo "  test    Lint, run workspace coverage, and execute Docker interoperability tests"
+	@echo "  lint    Static analysis and format checks, no tests"
 	@echo "  clean   Remove this project's Cargo target artifacts"
 	@echo "  help    Show this list"

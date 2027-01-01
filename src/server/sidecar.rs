@@ -609,6 +609,10 @@ fn load_tokens(
 }
 
 fn load_or_create_token(path: &Path) -> io::Result<String> {
+    crate::config::with_file_lock(path, || load_or_create_token_locked(path))
+}
+
+fn load_or_create_token_locked(path: &Path) -> io::Result<String> {
     match std::fs::read_to_string(path) {
         Ok(value) if !value.trim().is_empty() => {
             set_private_file_permissions(path)?;
@@ -641,30 +645,21 @@ fn load_or_create_token(path: &Path) -> io::Result<String> {
 }
 
 fn store_token(path: &Path, token: &str) -> io::Result<()> {
-    #[cfg(unix)]
-    use std::os::unix::fs::OpenOptionsExt;
+    crate::config::with_file_lock(path, || store_token_locked(path, token))
+}
 
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    options.mode(0o600);
-    use std::io::Write;
-    options.open(path)?.write_all(token.as_bytes())?;
+fn store_token_locked(path: &Path, token: &str) -> io::Result<()> {
+    crate::config::write_atomic_owner_only(path, token)?;
     set_private_file_permissions(path)
 }
 
 fn create_private_file(path: &Path, token: &str) -> io::Result<()> {
-    #[cfg(unix)]
-    use std::os::unix::fs::OpenOptionsExt;
-
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    options.mode(0o600);
-    use std::io::Write;
-    let mut file = options.open(path)?;
-    file.write_all(token.as_bytes())?;
-    file.sync_all()
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => return Err(io::Error::from(io::ErrorKind::AlreadyExists)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    crate::config::write_atomic_owner_only(path, token)
 }
 
 fn fs_create_private_dir(path: &Path) -> io::Result<()> {
@@ -939,6 +934,26 @@ mod tests {
         for path in paths {
             std::fs::remove_file(path).unwrap();
         }
+        std::fs::remove_dir(directory).unwrap();
+    }
+
+    #[test]
+    fn configured_service_token_updates_replace_the_file_atomically() {
+        let directory = crate::common::test_support::unique_dir("sidecar-token-update");
+        fs_create_private_dir(&directory).unwrap();
+        let path = directory.join("prometheus.token");
+        std::fs::write(&path, "old-token").unwrap();
+        store_token(&path, "replacement-token").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "replacement-token");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(directory).unwrap();
     }
 }

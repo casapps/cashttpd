@@ -1,4 +1,4 @@
-template_version: "202612310625"
+spec_version: "202612312214"
 base_dir: .
 listen: "::"
 port: 80

@@ -53,6 +53,10 @@ By default this binds a dual-stack wildcard listener on HTTP port 80, or HTTPS
 port 443 when TLS is enabled. Set `listen` or `--listen` to narrow the bind.
 See `cashttpd serve --help` for the server options.
 
+Each launch runs as an independent process. Instances share the user's config
+and data directories; shared-file updates are atomic, and read-modify-write
+operations use file locks.
+
 ## Shell completions
 
 Install completions for the current shell with:
@@ -99,11 +103,20 @@ compression settings unless it overrides rotation. Access formats are
 policies. General application and error logs use the constant `text` format.
 Rotated files move to `log_dir/old/`; retention accepts a file count,
 duration, or `forever`, and defaults to `0` (delete rotated files at once).
-Configuration files record the AI.md template version. Unknown keys are
-removed with a sibling `.bak` file and an atomic rewrite that keeps comments;
-files without a version or older than the AI.md reset cutoff are recreated
-from defaults and require user reconfiguration because configuration
-migrations are not supported.
+Configuration files record the AI.md specification version in `spec_version`.
+Unknown keys are removed with a sibling `.bak` file and an atomic rewrite that
+keeps comments.
+This build resets an existing install with a missing version or one older than
+cutoff `202612312214`; a true first run receives the current version directly.
+Reconfigure cashttpd after a reset. The reset deletes contents of the standard
+app config, data, and log directories,
+including saved settings, generated TLS certificates, and config backup files.
+It keeps `ssl/`, `tor/`, and `i2p/` directories and any audit log if present.
+cashttpd currently has no separate cache or audit log. Configured paths
+outside the app directories are left untouched and named in the reset warning;
+external config files keep their contents while only `spec_version` is updated.
+There is no backup to restore after a reset. Configuration migrations are not
+performed; a migration runner remains with an empty production list.
 Protocol files are derived from the served project directory and use
 `combined` access and `standard` error records. HTTP access records include
 the peer IP, method, sanitized path, status,
@@ -180,14 +193,14 @@ adds file extensions to the built-in `.shtml` extension.
 All toolchain commands run inside Docker — never on the host.
 
 ```bash
+make lint
 make test
 make build
 ```
 
-`make test` checks formatting, runs the workspace suite with a 60% line
-coverage floor, and executes the Docker Compose interoperability smoke tests.
-Run workspace Clippy directly in the project Docker image with
-`cargo clippy --workspace --all-targets --all-features -- -D warnings`.
+`make lint` checks Rust formatting, Clippy, and shell scripts in Docker.
+`make test` runs that lint target, the workspace suite with a 60% line-coverage
+floor, and the Docker Compose interoperability smoke tests.
 The debug binary and Cargo output stay in the project-scoped temporary
 directory. `make build` is the supported local build command.
 

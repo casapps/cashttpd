@@ -72,35 +72,41 @@ pub fn terminal_palette_light() -> TerminalPalette {
 /// Return true if color output should be used. CLI and TUI output MUST
 /// gate on this — never a separate ad hoc `NO_COLOR` check.
 ///
-/// Precedence: CLI flag > config file > `NO_COLOR` env var > TTY/TERM
-/// auto-detect.
+/// Precedence: non-empty `NO_COLOR` > CLI flag > `TERM=dumb` > config file >
+/// TTY auto-detection.
 pub fn color_enabled(force_color: Option<bool>) -> bool {
-    // NO_COLOR always wins, including over an explicit flag.
-    if std::env::var("NO_COLOR")
-        .map(|v| !v.is_empty())
-        .unwrap_or(false)
-    {
-        return false;
-    }
-
     let forced = force_color.or_else(|| CLI_FORCE_COLOR.get().copied().flatten());
-    if forced == Some(false) {
+    resolve_color(
+        std::env::var("NO_COLOR")
+            .map(|value| !value.is_empty())
+            .unwrap_or(false),
+        std::env::var("TERM").is_ok_and(|value| value == "dumb"),
+        forced,
+        config_output().color,
+        std::io::stdout().is_terminal(),
+    )
+}
+
+fn resolve_color(
+    no_color: bool,
+    term_dumb: bool,
+    force_color: Option<bool>,
+    configured: Option<bool>,
+    stdout_is_tty: bool,
+) -> bool {
+    if no_color || force_color == Some(false) {
         return false;
     }
-    let term_dumb = std::env::var("TERM").map(|v| v == "dumb").unwrap_or(false);
     if term_dumb {
-        return forced == Some(true);
+        return force_color == Some(true);
     }
-
-    if forced == Some(true) {
-        return true;
+    if let Some(forced) = force_color {
+        return forced;
     }
-
-    if let Some(configured) = config_output().color {
-        return configured && std::io::stdout().is_terminal();
+    if let Some(configured) = configured {
+        return configured;
     }
-
-    std::io::stdout().is_terminal()
+    stdout_is_tty
 }
 
 /// Returns whether emoji output is allowed by config and terminal policy.
@@ -135,8 +141,8 @@ mod tests {
 
     #[test]
     fn forced_flag_wins() {
-        assert!(color_enabled(Some(true)));
-        assert!(!color_enabled(Some(false)));
+        assert!(resolve_color(false, false, Some(true), Some(false), false));
+        assert!(!resolve_color(false, false, Some(false), Some(true), true));
     }
 
     #[test]
@@ -153,5 +159,16 @@ mod tests {
             terminal_palette_dark().primary,
             terminal_palette_light().primary
         );
+    }
+
+    #[test]
+    fn no_color_and_dumb_terminal_precedence_match_specification() {
+        assert!(!resolve_color(true, false, Some(true), Some(true), true));
+        assert!(resolve_color(false, true, Some(true), Some(false), false));
+        assert!(!resolve_color(false, true, None, Some(true), true));
+        assert!(resolve_color(false, false, None, Some(true), false));
+        assert!(!resolve_color(false, false, None, Some(false), true));
+        assert!(resolve_color(false, false, None, None, true));
+        assert!(!resolve_color(false, false, None, None, false));
     }
 }

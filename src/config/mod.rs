@@ -15,8 +15,11 @@
 //! autogeneration, and full resolved-configuration validation for
 //! `--config-test`.
 
+mod migrations;
+
 use std::collections::BTreeMap;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -228,7 +231,9 @@ fn u16_val(v: &Value, key: &str) -> Option<u16> {
     v.get(key)?.as_u64().and_then(|n| u16::try_from(n).ok())
 }
 fn path_val(v: &Value, key: &str) -> Option<PathBuf> {
-    s(v, key).map(PathBuf::from)
+    s(v, key)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 fn str_map(v: &Value, key: &str) -> BTreeMap<String, String> {
     v.get(key)
@@ -719,13 +724,41 @@ fn resolve_log_options(
     }
 }
 
-const TEMPLATE_VERSION: &str = "202612310625";
-const RESET_CUTOFF: &str = "202612310625";
+mod app_reset_build {
+    include!(concat!(env!("OUT_DIR"), "/app_reset.rs"));
+}
+
+const APP_RESET: bool = app_reset_build::APP_RESET;
+const CASHTTPD_SPEC_VERSION: &str = app_reset_build::CASHTTPD_SPEC_VERSION;
+const APP_RESET_CUTOFF: &str = app_reset_build::APP_RESET_CUTOFF;
+const APP_RESET_FLOOR: &str = app_reset_build::APP_RESET_FLOOR;
+
+fn effective_reset_cutoff(title: &str, requested: &str, now: &str, enabled: bool) -> String {
+    if enabled && requested > title && requested <= now {
+        requested.to_string()
+    } else {
+        title.to_string()
+    }
+}
+
+fn active_reset_cutoff() -> String {
+    let now = jiff::Timestamp::now().strftime("%Y%m%d%H%M").to_string();
+    let cutoff = effective_reset_cutoff(CASHTTPD_SPEC_VERSION, APP_RESET_CUTOFF, &now, APP_RESET);
+    if !APP_RESET_FLOOR.is_empty() && APP_RESET_FLOOR <= now.as_str() {
+        cutoff.max(APP_RESET_FLOOR.to_string())
+    } else {
+        cutoff
+    }
+}
+
+fn current_spec_version() -> String {
+    active_reset_cutoff()
+}
 
 fn allowed_config_keys(path: &[String]) -> Option<&'static [&'static str]> {
     match path {
         [] => Some(&[
-            "template_version",
+            "spec_version",
             "base_dir",
             "listen",
             "port",
@@ -807,7 +840,7 @@ fn prune_unknown_mapping(mapping: yaml_edit::Mapping, path: &mut Vec<String>) ->
     changed
 }
 
-fn write_atomic_owner_only(path: &Path, contents: &str) -> io::Result<()> {
+pub(crate) fn write_atomic_owner_only(path: &Path, contents: &str) -> io::Result<()> {
     use std::io::Write;
     static NEXT_TEMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let parent = path
@@ -843,34 +876,37 @@ fn write_atomic_owner_only(path: &Path, contents: &str) -> io::Result<()> {
     result
 }
 
-fn normalize_config_file(path: &Path) -> io::Result<Option<String>> {
+/// Locks one shared configuration or state file across independent processes.
+pub fn with_file_lock<T>(path: &Path, operation: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    absolute_path(path)?.hash(&mut hasher);
+    let lock_path = std::env::temp_dir().join(format!("cashttpd-{:016x}.lock", hasher.finish()));
+    let file = loop {
+        if let Some(file) = open_startup_lock_file(&lock_path)? {
+            break file;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let result = operation();
+    drop(file);
+    result
+}
+
+fn normalize_config_file(path: &Path) -> io::Result<()> {
+    with_file_lock(path, || normalize_config_file_locked(path))
+}
+
+fn normalize_config_file_locked(path: &Path) -> io::Result<()> {
     if !path.exists() {
-        return Ok(None);
+        return Ok(());
     }
     let original = fs::read_to_string(path)?;
-    let value: Value = serde_norway::from_str(&original).map_err(|error| {
+    let _: Value = serde_norway::from_str(&original).map_err(|error| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!("{}: {error}", path.display()),
         )
     })?;
-    let version = value
-        .get("template_version")
-        .and_then(|value| {
-            value
-                .as_str()
-                .map(str::to_string)
-                .or_else(|| value.as_u64().map(|number| number.to_string()))
-        })
-        .unwrap_or_else(|| "missing".to_string());
-    let numeric_version = version.parse::<u64>().unwrap_or(0);
-    let cutoff = RESET_CUTOFF.parse::<u64>().unwrap_or(0);
-    if numeric_version < cutoff {
-        let backup = path.with_extension("yaml.bak");
-        write_atomic_owner_only(&backup, &original)?;
-        write_atomic_owner_only(path, crate::assets::DEFAULT_CONFIG_YAML)?;
-        return Ok(Some(version));
-    }
     let document: yaml_edit::Document = original.parse().map_err(|error| {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -892,27 +928,333 @@ fn normalize_config_file(path: &Path) -> io::Result<Option<String>> {
         write_atomic_owner_only(&backup, &original)?;
         write_atomic_owner_only(path, &cleaned)?;
     }
-    Ok(None)
+    Ok(())
 }
 
 fn normalize_existing_configs(global_path: &Path, project_path: &Path) -> io::Result<()> {
-    let mut reset_versions = Vec::new();
-    if let Some(version) = normalize_config_file(global_path)? {
-        reset_versions.push(version);
-    }
-    if project_path != global_path
-        && let Some(version) = normalize_config_file(project_path)?
-    {
-        reset_versions.push(version);
-    }
-    if !reset_versions.is_empty() {
-        eprintln!(
-            "WARN: configuration template reset from {} to {}",
-            reset_versions.join(", "),
-            TEMPLATE_VERSION
-        );
+    normalize_config_file(global_path)?;
+    if project_path != global_path {
+        normalize_config_file(project_path)?;
     }
     Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum StartupResetOutcome {
+    Current,
+    Disabled { recorded: String },
+    Reset { recorded: String },
+}
+
+fn recorded_spec_version(path: &Path) -> io::Result<Option<String>> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Ok(None);
+    }
+    let original = fs::read_to_string(path)?;
+    let Ok(value) = serde_norway::from_str::<Value>(&original) else {
+        return Ok(None);
+    };
+    Ok(value.get("spec_version").and_then(|value| {
+        value
+            .as_str()
+            .map(str::to_string)
+            .or_else(|| value.as_u64().map(|number| number.to_string()))
+    }))
+}
+
+fn absolute_path(path: &Path) -> io::Result<PathBuf> {
+    if let Ok(canonical) = path.canonicalize() {
+        return Ok(canonical);
+    }
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
+    let mut normalized = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            std::path::Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
+            std::path::Component::RootDir => normalized.push(component.as_os_str()),
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            std::path::Component::Normal(part) => normalized.push(part),
+        }
+    }
+    let mut ancestor = normalized.clone();
+    let mut suffix = Vec::new();
+    loop {
+        if let Ok(canonical) = ancestor.canonicalize() {
+            let mut resolved = canonical;
+            for part in suffix.iter().rev() {
+                resolved.push(part);
+            }
+            return Ok(resolved);
+        }
+        let Some(name) = ancestor.file_name().map(std::ffi::OsStr::to_owned) else {
+            return Ok(normalized);
+        };
+        suffix.push(name);
+        if !ancestor.pop() {
+            return Ok(normalized);
+        }
+    }
+}
+
+fn external_configured_paths(paths: &[PathBuf], roots: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
+    let roots = roots
+        .iter()
+        .map(|root| absolute_path(root))
+        .collect::<io::Result<Vec<_>>>()?;
+    let mut external = Vec::new();
+    for path in paths {
+        let path = absolute_path(path)?;
+        if !roots.iter().any(|root| path.starts_with(root)) && !external.contains(&path) {
+            external.push(path);
+        }
+    }
+    Ok(external)
+}
+
+fn apply_startup_reset(
+    enabled: bool,
+    first_run: bool,
+    recorded: Option<&str>,
+    cutoff: &str,
+    roots: &[PathBuf],
+    config_file: &Path,
+) -> io::Result<StartupResetOutcome> {
+    if first_run {
+        return Ok(StartupResetOutcome::Current);
+    }
+    let recorded = recorded.unwrap_or("missing");
+    let older = recorded
+        .parse::<u64>()
+        .ok()
+        .zip(cutoff.parse::<u64>().ok())
+        .is_none_or(|(recorded, cutoff)| recorded < cutoff);
+    if !older {
+        return Ok(StartupResetOutcome::Current);
+    }
+    if !enabled {
+        return Ok(StartupResetOutcome::Disabled {
+            recorded: recorded.to_string(),
+        });
+    }
+    crate::platform::paths::reset_app_directories_at(roots, config_file)?;
+    Ok(StartupResetOutcome::Reset {
+        recorded: recorded.to_string(),
+    })
+}
+
+fn configured_external_paths(args: &[String], roots: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
+    let cli = crate::server::parse_cli_overrides(args);
+    let (global_path, project_path) = config_paths(&cli);
+    let global_log = read_layer(&global_path)
+        .ok()
+        .and_then(|layer| layer.log_dir);
+    let project_log = read_layer(&project_path)
+        .ok()
+        .and_then(|layer| layer.log_dir);
+    let log_dir = cli
+        .log_dir
+        .or_else(|| std::env::var_os("CASHTTPD_LOG_DIR").map(PathBuf::from))
+        .or(project_log)
+        .or(global_log)
+        .unwrap_or_else(crate::platform::paths::log_dir);
+    let mut paths = vec![log_dir];
+    if let Some(config_path) = cli.config_path {
+        paths.push(config_path);
+    }
+    external_configured_paths(&paths, roots)
+}
+
+/// Runs the build-time app reset before dispatching the normal application UI.
+pub fn startup_step_zero(args: &[String]) -> io::Result<()> {
+    let config_dir = crate::platform::paths::config_dir();
+    let _lock = acquire_startup_lock(&config_dir)?;
+    let config_path = config_dir.join("config.yaml");
+    let cli = crate::server::parse_cli_overrides(args);
+    let recorded = recorded_spec_version(&config_path)?;
+    let first_run =
+        recorded.is_none() && !directory_has_stored_file(&crate::platform::paths::data_dir())?;
+    let roots = [
+        config_dir.clone(),
+        crate::platform::paths::data_dir(),
+        crate::platform::paths::log_dir(),
+    ];
+    let external_config = if let Some(path) = cli.config_path {
+        (!external_configured_paths(std::slice::from_ref(&path), &roots)?.is_empty())
+            .then_some(path)
+    } else {
+        None
+    };
+    let recorded_number = recorded.as_deref().unwrap_or("missing").parse::<u64>().ok();
+    let cutoff = active_reset_cutoff();
+    let cutoff_number = cutoff.parse::<u64>().ok();
+    let reset_enabled = APP_RESET || !APP_RESET_FLOOR.is_empty();
+    let external = if reset_enabled
+        && !first_run
+        && recorded_number
+            .zip(cutoff_number)
+            .is_none_or(|(recorded, cutoff)| recorded < cutoff)
+    {
+        configured_external_paths(args, &roots)?
+    } else {
+        Vec::new()
+    };
+    match apply_startup_reset(
+        reset_enabled,
+        first_run,
+        recorded.as_deref(),
+        &cutoff,
+        &roots,
+        &config_path,
+    )? {
+        StartupResetOutcome::Current => {}
+        StartupResetOutcome::Disabled { recorded } => eprintln!(
+            "WARN: install specification {recorded} is older than reset cutoff {cutoff}; app_reset is not set"
+        ),
+        StartupResetOutcome::Reset { recorded } => {
+            let preserved = if external.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "; configured paths outside app directories were left untouched: {}",
+                    external
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            eprintln!(
+                "WARN: install reset from specification {recorded} to {cutoff}; app config, data, default log, and config backup files were deleted; ssl/, tor/ and i2p/ were kept; no backup remains{preserved}"
+            );
+            ensure_dir(&config_dir)?;
+            write_owner_only(&config_path, &default_config_yaml())?;
+            if let Some(path) = &external_config {
+                update_external_spec_record(path, &current_spec_version())?;
+            }
+        }
+    }
+    migrations::run(&config_path, migrations::MIGRATION_STEPS)?;
+    Ok(())
+}
+
+fn acquire_startup_lock(config_dir: &Path) -> io::Result<fs::File> {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    absolute_path(config_dir)?.hash(&mut hasher);
+    let lock_path = std::env::temp_dir().join(format!("cashttpd-{:016x}.lock", hasher.finish()));
+    loop {
+        if let Some(file) = open_startup_lock_file(&lock_path)? {
+            return Ok(file);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+fn open_startup_lock_file(path: &Path) -> io::Result<Option<fs::File>> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
+fn directory_has_stored_file(path: &Path) -> io::Result<bool> {
+    let entries = match fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let entry_path = entry.path();
+        let metadata = fs::symlink_metadata(&entry_path)?;
+        if metadata.file_type().is_symlink() || metadata.is_file() {
+            return Ok(true);
+        }
+        if metadata.is_dir() && directory_has_stored_file(&entry_path)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn update_external_spec_record(path: &Path, version: &str) -> io::Result<()> {
+    with_file_lock(path, || update_external_spec_record_locked(path, version))
+}
+
+fn update_external_spec_record_locked(path: &Path, version: &str) -> io::Result<()> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Ok(());
+    }
+    let content = fs::read_to_string(path)?;
+    let mut found = false;
+    let mut updated = String::new();
+    for line in content.split_inclusive('\n') {
+        let (body, ending) = line.strip_suffix('\n').map_or((line, ""), |body| {
+            (body.strip_suffix('\r').unwrap_or(body), "\n")
+        });
+        let ending = if line.ends_with("\r\n") {
+            "\r\n"
+        } else {
+            ending
+        };
+        if !body.starts_with(' ') && !body.starts_with('\t') && body.starts_with("spec_version:") {
+            let comment = body
+                .find(" #")
+                .map(|index| &body[index..])
+                .unwrap_or_default();
+            updated.push_str(&format!("spec_version: \"{version}\"{comment}{ending}"));
+            found = true;
+        } else {
+            updated.push_str(body);
+            updated.push_str(ending);
+        }
+    }
+    if !found {
+        let ending = if content.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        updated.insert_str(0, &format!("spec_version: \"{version}\"{ending}"));
+    }
+    if updated != content {
+        write_atomic_owner_only(path, &updated)?;
+    }
+    Ok(())
+}
+
+fn default_config_yaml() -> String {
+    let mut value: Value = serde_norway::from_str(crate::assets::DEFAULT_CONFIG_YAML)
+        .expect("embedded default config must be valid YAML");
+    if let Value::Mapping(root) = &mut value {
+        root.insert("spec_version".into(), current_spec_version().into());
+    }
+    serde_norway::to_string(&value).expect("embedded default config must serialize")
 }
 
 fn read_layer(path: &Path) -> io::Result<Layer> {
@@ -934,20 +1276,12 @@ fn read_layer(path: &Path) -> io::Result<Layer> {
 
 #[cfg(unix)]
 fn write_owner_only(path: &Path, contents: &str) -> io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut f = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)?;
-    use std::io::Write;
-    f.write_all(contents.as_bytes())
+    write_atomic_owner_only(path, contents)
 }
 
 #[cfg(not(unix))]
 fn write_owner_only(path: &Path, contents: &str) -> io::Result<()> {
-    fs::write(path, contents)
+    write_atomic_owner_only(path, contents)
 }
 
 fn ensure_dir(path: &Path) -> io::Result<()> {
@@ -1007,6 +1341,22 @@ fn save_ui_theme_to_paths(
     project_path: &Path,
     theme: ThemePreference,
 ) -> io::Result<()> {
+    let target =
+        if read_layer(project_path)?.theme.is_some() || read_layer(global_path)?.theme.is_none() {
+            project_path
+        } else {
+            global_path
+        };
+    with_file_lock(target, || {
+        save_ui_theme_to_paths_locked(global_path, project_path, theme)
+    })
+}
+
+fn save_ui_theme_to_paths_locked(
+    global_path: &Path,
+    project_path: &Path,
+    theme: ThemePreference,
+) -> io::Result<()> {
     let project_has_theme = read_layer(project_path)?.theme.is_some();
     let global_has_theme = read_layer(global_path)?.theme.is_some();
     let path = if project_has_theme || !global_has_theme {
@@ -1044,8 +1394,8 @@ fn save_ui_theme_to_paths(
     } else {
         serde_norway::Mapping::new()
     };
-    root.entry("template_version".into())
-        .or_insert_with(|| TEMPLATE_VERSION.into());
+    root.entry("spec_version".into())
+        .or_insert_with(|| current_spec_version().into());
     root.insert(
         "theme".into(),
         match theme {
@@ -1062,7 +1412,7 @@ fn save_ui_theme_to_paths(
 
 fn autogenerated_yaml(resolved: &Resolved) -> String {
     let mut root = serde_norway::Mapping::new();
-    root.insert("template_version".into(), TEMPLATE_VERSION.into());
+    root.insert("spec_version".into(), current_spec_version().into());
     root.insert(
         "base_dir".into(),
         resolved.base_dir.to_string_lossy().to_string().into(),
@@ -1509,12 +1859,18 @@ pub fn load(cli: &CliOverrides, autogenerate: bool) -> io::Result<Resolved> {
     };
 
     if autogenerate {
-        if !global_path.exists() {
-            write_owner_only(&global_path, crate::assets::DEFAULT_CONFIG_YAML)?;
-        }
-        if !project_path.exists() {
-            write_owner_only(&project_path, &autogenerated_yaml(&resolved))?;
-        }
+        with_file_lock(&global_path, || {
+            if !global_path.exists() {
+                write_owner_only(&global_path, &default_config_yaml())?;
+            }
+            Ok(())
+        })?;
+        with_file_lock(&project_path, || {
+            if !project_path.exists() {
+                write_owner_only(&project_path, &autogenerated_yaml(&resolved))?;
+            }
+            Ok(())
+        })?;
     }
 
     Ok(resolved)
@@ -1606,50 +1962,276 @@ mod tests {
     }
 
     #[test]
-    fn old_config_is_backed_up_and_reset_to_versioned_defaults() {
-        let dir = unique_dir("reset");
+    fn normalization_preserves_an_older_spec_version_until_startup_reset() {
+        let dir = unique_dir("old-config");
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.yaml");
-        let original = "port: 8123\nlogging:\n  level: debug\n";
+        let original = "spec_version: 202612310625\nport: 8123\n";
         fs::write(&path, original).unwrap();
-        assert_eq!(
-            normalize_config_file(&path).unwrap().as_deref(),
-            Some("missing")
-        );
-        assert_eq!(
-            fs::read_to_string(path.with_extension("yaml.bak")).unwrap(),
-            original
-        );
-        let reset: Value = serde_norway::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(
-            reset.get("template_version").and_then(Value::as_str),
-            Some(TEMPLATE_VERSION)
-        );
-        assert_eq!(reset.get("port").and_then(Value::as_u64), Some(80));
+        normalize_config_file(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        assert!(!path.with_extension("yaml.bak").exists());
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn prior_template_config_is_backed_up_and_reset_without_migration() {
-        let dir = unique_dir("prior-template");
+    fn old_template_version_is_not_migrated_to_spec_version() {
+        let dir = unique_dir("old-template-key");
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.yaml");
-        let original = "template_version: 202612301451\nport: 8123\n";
+        fs::write(&path, "template_version: 202612310625\nport: 8123\n").unwrap();
+        assert_eq!(recorded_spec_version(&path).unwrap(), None);
+        normalize_config_file(&path).unwrap();
+        let cleaned = fs::read_to_string(&path).unwrap();
+        assert!(!cleaned.contains("template_version"));
+        assert!(!cleaned.contains("spec_version"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn first_run_default_config_records_the_current_spec_version() {
+        let value: Value = serde_norway::from_str(&default_config_yaml()).unwrap();
+        assert_eq!(
+            value.get("spec_version").and_then(Value::as_str),
+            Some(current_spec_version().as_str())
+        );
+    }
+
+    #[test]
+    fn startup_lock_releases_after_the_guard_drops() {
+        let dir = unique_dir("startup-lock");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("startup.lock");
+        let first = open_startup_lock_file(&path).unwrap().unwrap();
+        assert!(open_startup_lock_file(&path).unwrap().is_none());
+        drop(first);
+        assert!(open_startup_lock_file(&path).unwrap().is_some());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn file_lock_waits_for_a_writer_and_then_allows_another_instance() {
+        let dir = unique_dir("shared-file-lock");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.yaml");
+        let (held_tx, held_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let first_path = path.clone();
+        let first = std::thread::spawn(move || {
+            with_file_lock(&first_path, || {
+                held_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                Ok(())
+            })
+        });
+        held_rx.recv().unwrap();
+        let (second_started_tx, second_started_rx) = std::sync::mpsc::channel();
+        let (second_done_tx, second_done_rx) = std::sync::mpsc::channel();
+        let second_path = path.clone();
+        let second = std::thread::spawn(move || {
+            second_started_tx.send(()).unwrap();
+            with_file_lock(&second_path, || {
+                second_done_tx.send(()).unwrap();
+                Ok(())
+            })
+        });
+        second_started_rx.recv().unwrap();
+        assert!(
+            second_done_rx
+                .recv_timeout(std::time::Duration::from_millis(50))
+                .is_err()
+        );
+        release_tx.send(()).unwrap();
+        second_done_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        first.join().unwrap().unwrap();
+        second.join().unwrap().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reset_updates_only_the_spec_record_in_an_external_config() {
+        let dir = unique_dir("external-reset-record");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("custom.yaml");
+        let original =
+            "# keep this comment\nspec_version: 202001010000 # keep this note\nport: 8123\n";
         fs::write(&path, original).unwrap();
+        update_external_spec_record(&path, "202612312214").unwrap();
         assert_eq!(
-            normalize_config_file(&path).unwrap().as_deref(),
-            Some("202612301451")
+            fs::read_to_string(&path).unwrap(),
+            "# keep this comment\nspec_version: \"202612312214\" # keep this note\nport: 8123\n"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn future_reset_cutoff_is_dormant_until_its_timestamp() {
+        assert_eq!(
+            effective_reset_cutoff("202612310843", "202701010000", "202612311200", true),
+            "202612310843"
         );
         assert_eq!(
-            fs::read_to_string(path.with_extension("yaml.bak")).unwrap(),
-            original
+            effective_reset_cutoff("202612310843", "202701010000", "202701010000", true),
+            "202701010000"
         );
-        let reset: Value = serde_norway::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(
-            reset.get("template_version").and_then(Value::as_str),
-            Some(TEMPLATE_VERSION)
+            effective_reset_cutoff("202612310843", "202701010000", "202701010001", false),
+            "202612310843"
         );
-        assert_eq!(reset.get("port").and_then(Value::as_u64), Some(80));
+    }
+
+    #[test]
+    fn external_configured_paths_are_reported_without_being_app_owned() {
+        let dir = unique_dir("external-reset-paths");
+        let app = dir.join("app");
+        let custom_log = dir.join("custom-logs");
+        fs::create_dir_all(&app).unwrap();
+        let external = external_configured_paths(
+            &[app.join("config.yaml"), custom_log.clone()],
+            std::slice::from_ref(&app),
+        )
+        .unwrap();
+        assert_eq!(external, vec![custom_log]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn compiled_app_reset_constants_match_current_specification() {
+        let reset = crate::support::app_reset_spec::parse(
+            include_str!("../../SPEC.md"),
+            crate::support::env::parse_bool,
+        )
+        .unwrap();
+        let title = include_str!("../../AI.md")
+            .lines()
+            .next()
+            .unwrap()
+            .rsplit('.')
+            .next()
+            .unwrap();
+        let expected = if reset.enabled {
+            reset
+                .reset_cutoff
+                .as_deref()
+                .map_or(title, |cutoff| std::cmp::max(cutoff, title))
+        } else {
+            title
+        };
+        assert_eq!(APP_RESET, reset.enabled);
+        assert_eq!(APP_RESET_CUTOFF, expected);
+        assert_eq!(APP_RESET_FLOOR, reset.reset_floor.as_deref().unwrap_or(""));
+        assert_eq!(
+            current_spec_version(),
+            effective_reset_cutoff(
+                title,
+                expected,
+                &jiff::Timestamp::now().strftime("%Y%m%d%H%M").to_string(),
+                reset.enabled
+            )
+        );
+    }
+
+    #[test]
+    fn reset_disabled_warns_without_deleting_install_data() {
+        let dir = unique_dir("reset-off");
+        let config = dir.join("config");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(config.join("config.yaml"), "old config").unwrap();
+        let result = apply_startup_reset(
+            false,
+            false,
+            Some("202612310625"),
+            APP_RESET_CUTOFF,
+            std::slice::from_ref(&config),
+            &config.join("config.yaml"),
+        )
+        .unwrap();
+        assert_eq!(
+            result,
+            StartupResetOutcome::Disabled {
+                recorded: "202612310625".to_string()
+            }
+        );
+        assert_eq!(
+            fs::read_to_string(config.join("config.yaml")).unwrap(),
+            "old config"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn first_run_does_not_reset_even_when_the_config_record_is_missing() {
+        let dir = unique_dir("reset-first-run");
+        let config = dir.join("config");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(config.join("user-config.yaml"), "port: 8123\n").unwrap();
+        let result = apply_startup_reset(
+            true,
+            true,
+            None,
+            APP_RESET_CUTOFF,
+            std::slice::from_ref(&config),
+            &config.join("config.yaml"),
+        )
+        .unwrap();
+        assert_eq!(result, StartupResetOutcome::Current);
+        assert_eq!(
+            fs::read_to_string(config.join("user-config.yaml")).unwrap(),
+            "port: 8123\n"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reset_enabled_clears_install_data_once_and_keeps_network_keys() {
+        let dir = unique_dir("reset-on");
+        let config = dir.join("config");
+        let data = dir.join("data");
+        let logs = dir.join("logs");
+        fs::create_dir_all(&config).unwrap();
+        fs::create_dir_all(data.join("ssl")).unwrap();
+        fs::create_dir_all(data.join("certs")).unwrap();
+        fs::create_dir_all(&logs).unwrap();
+        fs::write(config.join("config.yaml"), "old config").unwrap();
+        fs::write(config.join("config.yaml.bak"), "old backup").unwrap();
+        fs::write(data.join("ssl/key"), "keep").unwrap();
+        fs::write(data.join("certs/cert.pem"), "delete").unwrap();
+        fs::write(logs.join("app.log"), "delete").unwrap();
+
+        let roots = [config.clone(), data.clone(), logs.clone()];
+        let result = apply_startup_reset(
+            true,
+            false,
+            Some("202612310625"),
+            APP_RESET_CUTOFF,
+            &roots,
+            &config.join("config.yaml"),
+        )
+        .unwrap();
+
+        assert_eq!(
+            result,
+            StartupResetOutcome::Reset {
+                recorded: "202612310625".to_string()
+            }
+        );
+        assert!(!config.join("config.yaml").exists());
+        assert!(!config.join("config.yaml.bak").exists());
+        assert!(!data.join("certs").exists());
+        assert_eq!(fs::read_to_string(data.join("ssl/key")).unwrap(), "keep");
+        assert!(!logs.join("app.log").exists());
+        let current = apply_startup_reset(
+            true,
+            false,
+            Some(APP_RESET_CUTOFF),
+            APP_RESET_CUTOFF,
+            &roots,
+            &config.join("config.yaml"),
+        )
+        .unwrap();
+        assert_eq!(current, StartupResetOutcome::Current);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1659,7 +2241,8 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.yaml");
         let original = format!(
-            "# user note preserved\ntemplate_version: {TEMPLATE_VERSION}\nport: 8123\nunknown: remove\nlogging:\n  level: debug\n  unknown_nested: remove\n  app_log:\n    file: app.log\n    compress: remove\n"
+            "# user note preserved\nspec_version: {}\nport: 8123\nunknown: remove\nlogging:\n  level: debug\n  unknown_nested: remove\n  app_log:\n    file: app.log\n    compress: remove\n",
+            current_spec_version()
         );
         fs::write(&path, &original).unwrap();
         let normalized_result = normalize_config_file(&path);
@@ -1667,7 +2250,7 @@ mod tests {
             normalized_result.is_ok(),
             "normalization failed: {normalized_result:?}"
         );
-        assert_eq!(normalized_result.unwrap(), None);
+        normalized_result.unwrap();
         assert_eq!(
             fs::read_to_string(path.with_extension("yaml.bak")).unwrap(),
             original
@@ -1693,9 +2276,9 @@ mod tests {
         let dir = unique_dir("current");
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.yaml");
-        let original = format!("template_version: {TEMPLATE_VERSION}\nport: 8123\n");
+        let original = format!("spec_version: {}\nport: 8123\n", current_spec_version());
         fs::write(&path, &original).unwrap();
-        assert_eq!(normalize_config_file(&path).unwrap(), None);
+        normalize_config_file(&path).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
         assert!(!path.with_extension("yaml.bak").exists());
         fs::remove_dir_all(dir).unwrap();
@@ -1835,6 +2418,14 @@ mod tests {
         assert_eq!(resolved.output_color, None);
         assert_eq!(resolved.output_emoji, None);
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn empty_config_paths_use_platform_defaults() {
+        let value: Value = serde_norway::from_str("base_dir: ''\nlog_dir: ''\n").unwrap();
+        let layer = parse_layer(&value);
+        assert_eq!(layer.base_dir, None);
+        assert_eq!(layer.log_dir, None);
     }
 
     #[test]

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import pathlib
+import re
 import unittest
 
 
@@ -41,6 +42,46 @@ class WorkflowPolicyTests(unittest.TestCase):
     def test_image_roots_exclude_dockerfiles_and_compose(self):
         self.assertEqual(check_workflow_pins.IMAGE_ROOTS,
                          (".github", ".gitea", ".forgejo", ".gitlab-ci.yml", "Jenkinsfile"))
+
+
+class MakefilePolicyTests(unittest.TestCase):
+    def test_local_targets_keep_lint_in_the_test_gate(self):
+        source = (ROOT / "Makefile").read_text()
+        phony = next(line for line in source.splitlines() if line.startswith(".PHONY:"))
+        self.assertEqual(
+            phony.split()[1:],
+            ["build", "test", "lint", "release", "docker", "clean", "help"],
+        )
+        self.assertIn("test: lint", source)
+        self.assertIn("cargo fmt --check && cargo clippy -- -D warnings", source)
+        self.assertIn("--target $(TARGET)", source)
+        self.assertIn('"$(CARGO_TARGET):/app/target"', source)
+        self.assertIn("CARGO_TARGET_DIR=/app/target", source)
+
+    def test_ci_workflows_do_not_call_make_targets(self):
+        paths = [
+            path
+            for provider in (".github", ".gitea", ".forgejo")
+            for path in (ROOT / provider / "workflows").glob("*.yml")
+        ] + [ROOT / ".gitlab-ci.yml", ROOT / "Jenkinsfile"]
+        for path in paths:
+            source = path.read_text()
+            with self.subTest(path=path):
+                self.assertIsNone(
+                    re.search(r"\bmake\s+(?:build|test|lint|release|docker|clean|help)\b", source)
+                )
+
+
+class ContainerHealthcheckTests(unittest.TestCase):
+    def test_runtime_healthchecks_accept_client_errors_but_reject_server_errors(self):
+        expected = (
+            "import http.client; c=http.client.HTTPConnection('127.0.0.1',8080,timeout=2); "
+            "c.request('GET','/'); r=c.getresponse(); raise SystemExit(r.status >= 500)"
+        )
+        for name in ("Dockerfile", "Dockerfile.dev"):
+            source = (ROOT / "docker" / name).read_text()
+            with self.subTest(name=name):
+                self.assertIn(expected, source)
 
 
 class ContainerWorkspaceOwnershipTests(unittest.TestCase):

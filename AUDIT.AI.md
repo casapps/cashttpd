@@ -21,7 +21,7 @@ Started: 2026-12-30
 
 ## Pass 5: Spec Compliance
 
-- [x] Re-read the live AI.md after its updates and verify the applicable rules against current code, documentation, workflows, and nested instructions. The prior PART 14 reference was removed. The current terminal-color wording conflict (PART 7 lines 1763/1793 versus 1828) is logged in the user-designated `~/Projects/github/claudemgr/TODO.TEMPLATES.md`; implementation follows `terminal.color` and `terminal.emoji`.
+- [x] Re-read the live AI.md after its updates and verify the applicable rules against current code, documentation, workflows, and nested instructions. The prior PART 14 reference and the terminal-color wording conflict have been removed from AI.md; no unresolved AI.md contradiction remains to log in the user-designated template.
 
 ## Pass 6: Code Flow Trace
 
@@ -49,13 +49,16 @@ Started: 2026-12-30
 - Updated the six-target release paths to use external Cargo target directories, preserve uploaded release artifacts, and verify checksums and static linkage.
 - Raised the D-Bus portal dependency to patched `zbus 6.10.0` for RUSTSEC-2026-0740 and regenerated the marked third-party license section from the current lockfile.
 - Added timestamp round-trip coverage at the current AI.md epoch boundary and container-output ownership regression checks for the provider workflows.
+- Declared the many-independent-instances model and serialized startup reset work while allowing each launch to continue as its own process. Shared config, generated TLS, and sidecar token files now use atomic writes; read-modify-write paths use file locks.
+- Corrected the production image healthcheck so empty-site client errors count as a responsive server, while connection failures and server errors fail health.
 
 ## Final verification
 
 - `cargo fmt --all --check` and workspace Clippy pass in the Rust toolchain container.
-- `make test` passes all 255 Rust tests, the coverage threshold, eight workflow helper tests, parsed sidecar health, HTTP/TLS interop, and shell-completion checks.
+- `make test` passes all 280 Rust tests, the coverage threshold, 13 workflow helper tests, parsed sidecar health, HTTP/TLS interop, and shell-completion checks.
 - Workspace Clippy passes with all targets and features and warnings denied.
 - `make release` builds all six Linux, Windows, and macOS x86_64/ARM64 artifacts and passes static-link checks and aggregate checksums.
 - `cargo audit`, `cargo deny check licenses advisories bans sources`, and `cargo doc --workspace --no-deps` pass with the patched D-Bus dependency.
+- `make docker` builds and loads the production image; image metadata inspection and `docker run ... --version` pass. The image reaches `healthy` with an empty default site and stops cleanly on SIGTERM.
 - The workflow-pin checker, YAML parsing for all provider workflows, `act --list` for GitHub CI and release workflows, ShellCheck, and shfmt pass.
 - The generated license block matches after normalization, including the `yaml-edit` dependency, and provider ownership cleanup has dedicated regression tests.
